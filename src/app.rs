@@ -43,11 +43,25 @@ pub enum ClipboardOp {
 }
 
 #[derive(Debug, Clone)]
+pub enum CopyMoveMode {
+    Copy,
+    Move,
+    PasteCopy,
+    PasteCut,
+}
+
+#[derive(Debug, Clone)]
 pub enum DialogState {
     Rename { original: PathBuf, value: String },
-    Delete { target: PathBuf },
+    Delete { targets: Vec<PathBuf> },
     NewFolder { value: String },
     NewFile { value: String },
+    OverwriteConfirm {
+        srcs: Vec<PathBuf>,
+        dst_dir: PathBuf,
+        conflict_names: Vec<String>,
+        mode: CopyMoveMode,
+    },
 }
 
 pub struct App {
@@ -69,6 +83,7 @@ pub struct App {
     pub filter_value: String,
     pub clipboard: Option<ClipboardOp>,
     pub window_size: (f32, f32),
+    pub last_error: Option<String>,
 }
 
 impl App {
@@ -108,6 +123,7 @@ impl App {
                 filter_value: String::new(),
                 clipboard: None,
                 window_size: (win_w, win_h),
+                last_error: None,
             },
             Task::none(),
         )
@@ -158,6 +174,7 @@ impl App {
         self.jump_db.save();
         self.refresh_git();
         self.save_session();
+        self.clear_error();
         self.scroll_to_selected()
     }
 
@@ -171,6 +188,14 @@ impl App {
         self.dialog = None;
         self.filter_open = false;
         self.filter_value.clear();
+    }
+
+    fn set_error(&mut self, msg: impl Into<String>) {
+        self.last_error = Some(msg.into());
+    }
+
+    fn clear_error(&mut self) {
+        self.last_error = None;
     }
 
     fn refresh_all_panes(&mut self) {
@@ -326,7 +351,7 @@ impl App {
                     self.jump_results.len(),
                     self.path_input_open,
                     self.drive_open,
-                    self.dialog.is_some(),
+                    self.dialog.as_ref(),
                     self.filter_open,
                 );
                 if let Some(m) = msg {
@@ -406,6 +431,8 @@ impl App {
                 self.path_input_value.clear();
                 if path.is_dir() {
                     return self.navigate_active(path);
+                } else {
+                    self.set_error(format!("パスが存在しません: {}", path.display()));
                 }
             }
 
@@ -454,54 +481,101 @@ impl App {
                     if !value.is_empty() {
                         if let Some(parent) = original.parent() {
                             let dst = parent.join(&value);
-                            let _ = std::fs::rename(&original, &dst);
+                            if let Err(e) = std::fs::rename(&original, &dst) {
+                                self.set_error(format!("名前変更に失敗: {}", e));
+                            } else {
+                                self.clear_error();
+                            }
                         }
                     }
                     self.refresh_all_panes();
                 }
             }
             Message::FileOpDeleteOpen => {
-                if let Some(target) = self.selected_path() {
+                let targets = self.panes.get(self.active_pane)
+                    .map(|s| s.effective_paths())
+                    .unwrap_or_default();
+                if !targets.is_empty() {
                     self.close_overlays();
-                    self.dialog = Some(DialogState::Delete { target });
+                    self.dialog = Some(DialogState::Delete { targets });
                 }
             }
             Message::FileOpDeleteConfirm => {
-                if let Some(DialogState::Delete { target }) = self.dialog.take() {
-                    if target.is_dir() {
-                        let _ = std::fs::remove_dir_all(&target);
+                if let Some(DialogState::Delete { targets }) = self.dialog.take() {
+                    let mut first_err: Option<String> = None;
+                    for target in &targets {
+                        let result = if target.is_dir() {
+                            std::fs::remove_dir_all(target)
+                        } else {
+                            std::fs::remove_file(target)
+                        };
+                        if let Err(e) = result {
+                            if first_err.is_none() {
+                                first_err = Some(format!("削除に失敗: {}", e));
+                            }
+                        }
+                    }
+                    if let Some(e) = first_err {
+                        self.set_error(e);
                     } else {
-                        let _ = std::fs::remove_file(&target);
+                        self.clear_error();
                     }
                     self.refresh_all_panes();
                 }
             }
             Message::FileOpCopyToOther => {
-                if let (Some(src), Some(dst_dir)) = (self.selected_path(), self.other_pane_dir()) {
-                    let name = src.file_name().unwrap_or_default();
-                    let dst = dst_dir.join(name);
-                    if src.is_dir() {
-                        let _ = copy_recursive(&src, &dst);
+                if let Some(dst_dir) = self.other_pane_dir() {
+                    let srcs = self.panes.get(self.active_pane)
+                        .map(|s| s.effective_paths())
+                        .unwrap_or_default();
+                    let conflicts = check_conflicts(&srcs, &dst_dir);
+                    if conflicts.is_empty() {
+                        if let Some(e) = execute_copy_files(&srcs, &dst_dir) {
+                            self.set_error(e);
+                        } else {
+                            self.clear_error();
+                        }
+                        self.refresh_all_panes();
                     } else {
-                        let _ = std::fs::copy(&src, &dst);
+                        self.close_overlays();
+                        self.dialog = Some(DialogState::OverwriteConfirm {
+                            srcs, dst_dir, conflict_names: conflicts, mode: CopyMoveMode::Copy,
+                        });
                     }
-                    self.refresh_all_panes();
                 }
             }
             Message::FileOpMoveToOther => {
-                if let (Some(src), Some(dst_dir)) = (self.selected_path(), self.other_pane_dir()) {
-                    let name = src.file_name().unwrap_or_default();
-                    let dst = dst_dir.join(name);
-                    if std::fs::rename(&src, &dst).is_err() {
-                        // クロスドライブの場合: copy + delete
-                        if src.is_dir() {
-                            if copy_recursive(&src, &dst).is_ok() {
-                                let _ = std::fs::remove_dir_all(&src);
-                            }
-                        } else if std::fs::copy(&src, &dst).is_ok() {
-                            let _ = std::fs::remove_file(&src);
+                if let Some(dst_dir) = self.other_pane_dir() {
+                    let srcs = self.panes.get(self.active_pane)
+                        .map(|s| s.effective_paths())
+                        .unwrap_or_default();
+                    let conflicts = check_conflicts(&srcs, &dst_dir);
+                    if conflicts.is_empty() {
+                        if let Some(e) = execute_move_files(&srcs, &dst_dir) {
+                            self.set_error(e);
+                        } else {
+                            self.clear_error();
                         }
+                        self.refresh_all_panes();
+                    } else {
+                        self.close_overlays();
+                        self.dialog = Some(DialogState::OverwriteConfirm {
+                            srcs, dst_dir, conflict_names: conflicts, mode: CopyMoveMode::Move,
+                        });
                     }
+                }
+            }
+            Message::FileOpOverwriteConfirm => {
+                if let Some(DialogState::OverwriteConfirm { srcs, dst_dir, mode, .. }) = self.dialog.take() {
+                    let err = match mode {
+                        CopyMoveMode::Copy | CopyMoveMode::PasteCopy => execute_copy_files(&srcs, &dst_dir),
+                        CopyMoveMode::Move => execute_move_files(&srcs, &dst_dir),
+                        CopyMoveMode::PasteCut => {
+                            self.clipboard = None;
+                            execute_move_files(&srcs, &dst_dir)
+                        }
+                    };
+                    if let Some(e) = err { self.set_error(e); } else { self.clear_error(); }
                     self.refresh_all_panes();
                 }
             }
@@ -521,7 +595,11 @@ impl App {
                         let cur = self.panes.get(self.active_pane)
                             .map(|s| s.current_dir.clone());
                         if let Some(dir) = cur {
-                            let _ = std::fs::create_dir(dir.join(&value));
+                            if let Err(e) = std::fs::create_dir(dir.join(&value)) {
+                                self.set_error(format!("フォルダ作成に失敗: {}", e));
+                            } else {
+                                self.clear_error();
+                            }
                         }
                     }
                     self.refresh_all_panes();
@@ -622,38 +700,31 @@ impl App {
                 }
             }
             Message::ClipboardPaste => {
-                let dst = self.panes.get(self.active_pane)
-                    .map(|s| s.current_dir.clone());
-                if let (Some(dst), Some(op)) = (dst, self.clipboard.take()) {
-                    match op {
-                        ClipboardOp::Copy(paths) => {
-                            for src in &paths {
-                                if let Some(name) = src.file_name() {
-                                    let _ = copy_recursive(src, &dst.join(name));
-                                }
-                            }
-                            self.clipboard = Some(ClipboardOp::Copy(paths));
-                        }
-                        ClipboardOp::Cut(paths) => {
-                            for src in &paths {
-                                if let Some(name) = src.file_name() {
-                                    let d = dst.join(name);
-                                    if std::fs::rename(src, &d).is_err() {
-                                        // クロスドライブ: copy して元を削除
-                                        if copy_recursive(src, &d).is_ok() {
-                                            let _ = if src.is_dir() {
-                                                std::fs::remove_dir_all(src)
-                                            } else {
-                                                std::fs::remove_file(src)
-                                            };
-                                        }
-                                    }
-                                }
-                            }
-                            // Cut は一度貼り付けたらクリア
+                if let Some(dst) = self.panes.get(self.active_pane).map(|s| s.current_dir.clone()) {
+                    let clipboard_info = match &self.clipboard {
+                        Some(ClipboardOp::Copy(paths)) => Some((paths.clone(), false)),
+                        Some(ClipboardOp::Cut(paths)) => Some((paths.clone(), true)),
+                        None => None,
+                    };
+                    if let Some((srcs, is_cut)) = clipboard_info {
+                        let conflicts = check_conflicts(&srcs, &dst);
+                        if conflicts.is_empty() {
+                            let err = if is_cut {
+                                self.clipboard = None;
+                                execute_move_files(&srcs, &dst)
+                            } else {
+                                execute_copy_files(&srcs, &dst)
+                            };
+                            if let Some(e) = err { self.set_error(e); } else { self.clear_error(); }
+                            self.refresh_all_panes();
+                        } else {
+                            let mode = if is_cut { CopyMoveMode::PasteCut } else { CopyMoveMode::PasteCopy };
+                            self.close_overlays();
+                            self.dialog = Some(DialogState::OverwriteConfirm {
+                                srcs, dst_dir: dst, conflict_names: conflicts, mode,
+                            });
                         }
                     }
-                    self.refresh_all_panes();
                 }
             }
             Message::CopyPathText => {
@@ -671,8 +742,19 @@ impl App {
 
             // ── ゴミ箱送付 ──
             Message::TrashSelected => {
-                if let Some(path) = self.selected_path() {
-                    let _ = trash::delete(&path);
+                let paths = self.panes.get(self.active_pane)
+                    .map(|s| s.effective_paths())
+                    .unwrap_or_default();
+                if !paths.is_empty() {
+                    let mut first_err: Option<String> = None;
+                    for path in &paths {
+                        if let Err(e) = trash::delete(path) {
+                            if first_err.is_none() {
+                                first_err = Some(format!("ゴミ箱送付に失敗: {}", e));
+                            }
+                        }
+                    }
+                    if let Some(e) = first_err { self.set_error(e); } else { self.clear_error(); }
                     self.refresh_all_panes();
                 }
             }
@@ -711,11 +793,23 @@ impl App {
                         let cur = self.panes.get(self.active_pane)
                             .map(|s| s.current_dir.clone());
                         if let Some(dir) = cur {
-                            let _ = std::fs::File::create(dir.join(&value));
+                            if let Err(e) = std::fs::File::create(dir.join(&value)) {
+                                self.set_error(format!("ファイル作成に失敗: {}", e));
+                            } else {
+                                self.clear_error();
+                            }
                         }
                     }
                     self.refresh_all_panes();
                 }
+            }
+
+            // ── エラー通知 ──
+            Message::ShowError(msg) => {
+                self.last_error = Some(msg);
+            }
+            Message::ErrorClear => {
+                self.last_error = None;
             }
         }
         Task::none()
@@ -784,17 +878,22 @@ fn on_key(
     jump_results_len: usize,
     path_input_open: bool,
     drive_open: bool,
-    dialog_open: bool,
+    dialog: Option<&DialogState>,
     filter_open: bool,
 ) -> Option<Message> {
     let any_overlay = jump_open || path_input_open || drive_open || filter_open;
 
-    // ダイアログが開いている場合: Esc のみ処理
-    if dialog_open {
-        if let Key::Named(Named::Escape) = &key {
-            return Some(Message::FileOpDialogClose);
-        }
-        return None;
+    // ダイアログが開いている場合: Esc / Enter のみ処理
+    if dialog.is_some() {
+        return match &key {
+            Key::Named(Named::Escape) => Some(Message::FileOpDialogClose),
+            Key::Named(Named::Enter) => match dialog {
+                Some(DialogState::Delete { .. }) => Some(Message::FileOpDeleteConfirm),
+                Some(DialogState::OverwriteConfirm { .. }) => Some(Message::FileOpOverwriteConfirm),
+                _ => None,
+            },
+            _ => None,
+        };
     }
 
     if any_overlay {
@@ -883,4 +982,59 @@ fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
         std::fs::copy(src, dst)?;
     }
     Ok(())
+}
+
+fn check_conflicts(srcs: &[PathBuf], dst_dir: &Path) -> Vec<String> {
+    srcs.iter()
+        .filter_map(|src| {
+            let name = src.file_name()?;
+            if dst_dir.join(name).exists() {
+                Some(name.to_string_lossy().into_owned())
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+fn execute_copy_files(srcs: &[PathBuf], dst_dir: &Path) -> Option<String> {
+    let mut first_err: Option<String> = None;
+    for src in srcs {
+        if let Some(name) = src.file_name() {
+            let dst = dst_dir.join(name);
+            let result = if src.is_dir() {
+                copy_recursive(src, &dst)
+            } else {
+                std::fs::copy(src, &dst).map(|_| ())
+            };
+            if let Err(e) = result {
+                if first_err.is_none() {
+                    first_err = Some(format!("コピーに失敗: {}", e));
+                }
+            }
+        }
+    }
+    first_err
+}
+
+fn execute_move_files(srcs: &[PathBuf], dst_dir: &Path) -> Option<String> {
+    let mut first_err: Option<String> = None;
+    for src in srcs {
+        if let Some(name) = src.file_name() {
+            let dst = dst_dir.join(name);
+            let result = if std::fs::rename(src, &dst).is_ok() {
+                Ok(())
+            } else if src.is_dir() {
+                copy_recursive(src, &dst).and_then(|_| std::fs::remove_dir_all(src))
+            } else {
+                std::fs::copy(src, &dst).map(|_| ()).and_then(|_| std::fs::remove_file(src))
+            };
+            if let Err(e) = result {
+                if first_err.is_none() {
+                    first_err = Some(format!("移動に失敗: {}", e));
+                }
+            }
+        }
+    }
+    first_err
 }

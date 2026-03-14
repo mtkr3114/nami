@@ -3,7 +3,7 @@ use iced::{
     Background, Color, Element, Length,
 };
 
-use crate::app::DialogState;
+use crate::app::{CopyMoveMode, DialogState};
 use crate::message::Message;
 
 pub fn view(state: &DialogState) -> Element<'_, Message> {
@@ -24,11 +24,15 @@ pub fn view(state: &DialogState) -> Element<'_, Message> {
             .into()
         }
 
-        DialogState::Delete { target } => {
-            let name = target.file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| target.to_string_lossy().into_owned());
-            let msg = format!("\"{}\" を削除しますか？", name);
+        DialogState::Delete { targets } => {
+            let msg = if targets.len() == 1 {
+                let name = targets[0].file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| targets[0].to_string_lossy().into_owned());
+                format!("\"{}\" を削除しますか？", name)
+            } else {
+                format!("{} 個のアイテムを削除しますか？", targets.len())
+            };
             let confirm_btn = button(text("削除").size(13).color(Color::from_rgb(1.0, 0.4, 0.4)))
                 .on_press(Message::FileOpDeleteConfirm)
                 .padding([4, 14])
@@ -73,6 +77,60 @@ pub fn view(state: &DialogState) -> Element<'_, Message> {
                 text("新規フォルダ").size(13).color(Color::from_rgb(0.85, 0.85, 1.0)),
                 input,
                 hint_text("Enter:作成  Esc:キャンセル"),
+            ]
+            .spacing(6)
+            .into()
+        }
+
+        DialogState::OverwriteConfirm { conflict_names, mode, .. } => {
+            let op_label = match mode {
+                CopyMoveMode::Copy | CopyMoveMode::PasteCopy => "コピー",
+                CopyMoveMode::Move | CopyMoveMode::PasteCut => "移動",
+            };
+            let count = conflict_names.len();
+            let mut names_text = String::new();
+            for name in conflict_names.iter().take(5) {
+                names_text.push_str(&format!("• {}\n", name));
+            }
+            if count > 5 {
+                names_text.push_str(&format!("… 他{}件", count - 5));
+            }
+            let confirm_btn = button(text("上書き").size(13).color(Color::from_rgb(1.0, 0.7, 0.3)))
+                .on_press(Message::FileOpOverwriteConfirm)
+                .padding([4, 14])
+                .style(|_t, _s| iced::widget::button::Style {
+                    background: Some(Background::Color(Color::from_rgb(0.3, 0.18, 0.05))),
+                    border: iced::Border {
+                        color: Color::from_rgb(0.7, 0.45, 0.1),
+                        width: 1.0,
+                        radius: 3.0.into(),
+                    },
+                    ..Default::default()
+                });
+            let cancel_btn = button(text("キャンセル").size(13).color(Color::from_rgb(0.7, 0.7, 0.7)))
+                .on_press(Message::FileOpDialogClose)
+                .padding([4, 14])
+                .style(|_t, _s| iced::widget::button::Style {
+                    background: Some(Background::Color(Color::from_rgb(0.2, 0.2, 0.25))),
+                    border: iced::Border {
+                        color: Color::from_rgb(0.4, 0.4, 0.5),
+                        width: 1.0,
+                        radius: 3.0.into(),
+                    },
+                    ..Default::default()
+                });
+            column![
+                text(format!("{}個のファイルが既に存在します", count))
+                    .size(13)
+                    .color(Color::from_rgb(1.0, 0.8, 0.4)),
+                text(names_text.trim_end().to_owned())
+                    .size(12)
+                    .color(Color::from_rgb(0.75, 0.75, 0.85)),
+                text(format!("上書き{}しますか？", op_label))
+                    .size(13)
+                    .color(Color::from_rgb(0.85, 0.85, 1.0)),
+                row![confirm_btn, cancel_btn].spacing(10),
+                hint_text("Enter:上書き  Esc:キャンセル"),
             ]
             .spacing(6)
             .into()

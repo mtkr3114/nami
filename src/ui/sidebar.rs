@@ -8,20 +8,20 @@ use iced::{
 use crate::message::Message;
 
 struct SidebarItem {
-    label: &'static str,
+    label: String,
     icon: &'static str,
     path: Option<PathBuf>,
 }
 
 fn sidebar_items() -> Vec<SidebarItem> {
     vec![
-        SidebarItem { label: "ホーム", icon: "●", path: dirs::home_dir() },
-        SidebarItem { label: "デスクトップ", icon: "■", path: dirs::desktop_dir() },
-        SidebarItem { label: "ダウンロード", icon: "↓", path: dirs::download_dir() },
-        SidebarItem { label: "ドキュメント", icon: "≡", path: dirs::document_dir() },
-        SidebarItem { label: "ピクチャ", icon: "□", path: dirs::picture_dir() },
-        SidebarItem { label: "ミュージック", icon: "♪", path: dirs::audio_dir() },
-        SidebarItem { label: "ビデオ", icon: "▷", path: dirs::video_dir() },
+        SidebarItem { label: "ホーム".into(),       icon: "●", path: dirs::home_dir() },
+        SidebarItem { label: "デスクトップ".into(), icon: "■", path: dirs::desktop_dir() },
+        SidebarItem { label: "ダウンロード".into(), icon: "↓", path: dirs::download_dir() },
+        SidebarItem { label: "ドキュメント".into(), icon: "≡", path: dirs::document_dir() },
+        SidebarItem { label: "ピクチャ".into(),     icon: "□", path: dirs::picture_dir() },
+        SidebarItem { label: "ミュージック".into(), icon: "♪", path: dirs::audio_dir() },
+        SidebarItem { label: "ビデオ".into(),       icon: "▷", path: dirs::video_dir() },
     ]
 }
 
@@ -31,7 +31,7 @@ fn drive_items() -> Vec<SidebarItem> {
             let p = PathBuf::from(format!("{}:\\", c));
             if p.exists() {
                 Some(SidebarItem {
-                    label: Box::leak(format!("{}:", c).into_boxed_str()),
+                    label: format!("{}:", c),
                     icon: "◆",
                     path: Some(p),
                 })

@@ -49,6 +49,7 @@ pub enum Message {
     FileOpNewFolderChanged(String),
     FileOpNewFolderConfirm,
     FileOpDialogClose,
+    FileOpOverwriteConfirm,
 
     // パス直接入力 (Ctrl+L)
     PathInputOpen,
@@ -100,6 +101,10 @@ pub enum Message {
 
     // 生キーイベント（subscriptionでstateを渡せないためupdateで振り分け）
     RawKeyPress(Key, Modifiers),
+
+    // エラー通知
+    ShowError(String),
+    ErrorClear,
 
     // 定期タイマー（将来のwatcher統合用）
     #[allow(dead_code)]

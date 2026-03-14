@@ -5,7 +5,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-const APP_NAME: &str = "shizen";
+const APP_NAME: &str = "nami";
 const JUMP_FILE: &str = "jump.json";
 const MAX_ENTRIES: usize = 1000;
 
