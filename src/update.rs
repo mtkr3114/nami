@@ -9,6 +9,8 @@ use iced::{
     Task,
 };
 
+use futures::channel::oneshot;
+
 use crate::fs::{entry::read_dir, ops};
 use crate::git::status::get_git_info;
 use crate::message::Message;
@@ -28,12 +30,16 @@ impl App {
         Task::perform(
             async move {
                 let g1 = if let Some(d) = active_dir {
-                    tokio::task::spawn_blocking(move || get_git_info(&d)).await.ok().flatten()
+                    let (tx, rx) = oneshot::channel();
+                    std::thread::spawn(move || { let _ = tx.send(get_git_info(&d)); });
+                    rx.await.ok().flatten()
                 } else {
                     None
                 };
                 let g2 = if let Some(d) = other_dir {
-                    tokio::task::spawn_blocking(move || get_git_info(&d)).await.ok().flatten()
+                    let (tx, rx) = oneshot::channel();
+                    std::thread::spawn(move || { let _ = tx.send(get_git_info(&d)); });
+                    rx.await.ok().flatten()
                 } else {
                     None
                 };
@@ -43,31 +49,22 @@ impl App {
         )
     }
 
-    /// 指定ペインのディレクトリを非同期で読み込む Task を返す（Pf1）
-    pub(crate) fn load_dir_task(&self, pane: pane_grid::Pane) -> Task<Message> {
-        if let Some(state) = self.panes.get(pane) {
+    /// 指定ペインのディレクトリを同期で読み込み、エントリを直接適用する
+    pub(crate) fn load_dir_sync(&mut self, pane: pane_grid::Pane) {
+        if let Some(state) = self.panes.get_mut(pane) {
             let path = state.current_dir.clone();
-            let path_msg = path.clone();
             let show_hidden = state.show_hidden;
-            Task::perform(
-                async move {
-                    tokio::task::spawn_blocking(move || read_dir(&path, show_hidden))
-                        .await
-                        .unwrap_or_default()
-                },
-                move |entries| Message::DirLoaded(pane, path_msg.clone(), entries),
-            )
-        } else {
-            Task::none()
+            let entries = read_dir(&path, show_hidden);
+            state.set_entries(entries);
         }
     }
 
-    /// 全ペインの再読み込み Task を返す
-    pub(crate) fn refresh_task(&self) -> Task<Message> {
-        let pane_tasks: Vec<Task<Message>> = self.panes.iter()
-            .map(|(pane, _)| self.load_dir_task(*pane))
-            .collect();
-        Task::batch(pane_tasks)
+    /// 全ペインを同期で再読み込みする
+    pub(crate) fn refresh_sync(&mut self) {
+        let panes: Vec<pane_grid::Pane> = self.panes.iter().map(|(p, _)| *p).collect();
+        for pane in panes {
+            self.load_dir_sync(pane);
+        }
     }
 
     pub(crate) fn scroll_to_selected(&self) -> Task<Message> {
@@ -85,12 +82,13 @@ impl App {
         self.jump_db.save();
         self.save_session();
         self.clear_error();
+        let show_hidden = self.panes.get(self.active_pane).map(|s| s.show_hidden).unwrap_or(false);
+        let entries = read_dir(&path, show_hidden);
         if let Some(state) = self.panes.get_mut(self.active_pane) {
             state.begin_navigate(path);
+            state.set_entries(entries);
         }
-        let pane = self.active_pane;
         Task::batch([
-            self.load_dir_task(pane),
             self.load_git_task(),
             self.scroll_to_selected(),
         ])
@@ -168,7 +166,8 @@ impl App {
                 }
             }
             Message::Refresh => {
-                return Task::batch([self.refresh_task(), self.load_git_task()]);
+                self.refresh_sync();
+                return self.load_git_task();
             }
             Message::TabSwitch => {
                 let others: Vec<_> = self
@@ -215,7 +214,7 @@ impl App {
             }
 
             Message::Tick => {
-                return self.refresh_task();
+                self.refresh_sync(); return self.load_git_task();
             }
 
             Message::RawKeyPress(key, modifiers) => {
@@ -353,7 +352,7 @@ impl App {
                             }
                         }
                     }
-                    return self.refresh_task();
+                    self.refresh_sync(); return self.load_git_task();
                 }
             }
             Message::FileOpDeleteOpen => {
@@ -385,7 +384,7 @@ impl App {
                     } else {
                         self.clear_error();
                     }
-                    return self.refresh_task();
+                    self.refresh_sync(); return self.load_git_task();
                 }
             }
             Message::FileOpCopyToOther => {
@@ -400,7 +399,7 @@ impl App {
                         } else {
                             self.clear_error();
                         }
-                        return self.refresh_task();
+                        self.refresh_sync(); return self.load_git_task();
                     } else {
                         self.close_overlays();
                         self.dialog = Some(DialogState::OverwriteConfirm {
@@ -421,7 +420,7 @@ impl App {
                         } else {
                             self.clear_error();
                         }
-                        return self.refresh_task();
+                        self.refresh_sync(); return self.load_git_task();
                     } else {
                         self.close_overlays();
                         self.dialog = Some(DialogState::OverwriteConfirm {
@@ -441,7 +440,7 @@ impl App {
                         }
                     };
                     if let Some(e) = err { self.set_error(e); } else { self.clear_error(); }
-                    return self.refresh_task();
+                    self.refresh_sync(); return self.load_git_task();
                 }
             }
             Message::FileOpNewFolderOpen => {
@@ -467,7 +466,7 @@ impl App {
                             }
                         }
                     }
-                    return self.refresh_task();
+                    self.refresh_sync(); return self.load_git_task();
                 }
             }
             Message::FileOpDialogClose => {
@@ -507,10 +506,9 @@ impl App {
             Message::ToggleHidden => {
                 if let Some(s) = self.panes.get_mut(self.active_pane) {
                     s.show_hidden = !s.show_hidden;
-                    s.entries.clear();
                 }
                 let pane = self.active_pane;
-                return self.load_dir_task(pane);
+                self.load_dir_sync(pane);
             }
 
             // ── 履歴ナビゲーション ──
@@ -523,11 +521,8 @@ impl App {
                 if navigated {
                     self.save_session();
                     let pane = self.active_pane;
-                    return Task::batch([
-                        self.load_dir_task(pane),
-                        self.load_git_task(),
-                        self.scroll_to_selected(),
-                    ]);
+                    self.load_dir_sync(pane);
+                    return Task::batch([self.load_git_task(), self.scroll_to_selected()]);
                 }
             }
             Message::GoForward => {
@@ -539,11 +534,8 @@ impl App {
                 if navigated {
                     self.save_session();
                     let pane = self.active_pane;
-                    return Task::batch([
-                        self.load_dir_task(pane),
-                        self.load_git_task(),
-                        self.scroll_to_selected(),
-                    ]);
+                    self.load_dir_sync(pane);
+                    return Task::batch([self.load_git_task(), self.scroll_to_selected()]);
                 }
             }
 
@@ -611,7 +603,7 @@ impl App {
                                 ops::execute_copy_files(&srcs, &dst)
                             };
                             if let Some(e) = err { self.set_error(e); } else { self.clear_error(); }
-                            return self.refresh_task();
+                            self.refresh_sync(); return self.load_git_task();
                         } else {
                             let mode = if is_cut { CopyMoveMode::PasteCut } else { CopyMoveMode::PasteCopy };
                             self.close_overlays();
@@ -650,7 +642,7 @@ impl App {
                         }
                     }
                     if let Some(e) = first_err { self.set_error(e); } else { self.clear_error(); }
-                    return self.refresh_task();
+                    self.refresh_sync(); return self.load_git_task();
                 }
             }
 
@@ -694,7 +686,7 @@ impl App {
                             }
                         }
                     }
-                    return self.refresh_task();
+                    self.refresh_sync(); return self.load_git_task();
                 }
             }
 

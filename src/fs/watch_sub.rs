@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use futures::channel::oneshot;
 use iced::{stream, Subscription};
 use iced::futures::SinkExt;
 use notify::Watcher;
@@ -46,9 +47,19 @@ pub fn watch(dirs: Vec<PathBuf>) -> Subscription<Message> {
                     let _ = output.send(Message::Refresh).await;
                     pending = false;
                     // デバウンス: 500ms 待機してから次のイベントを拾う
-                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                    let (tx, rx) = oneshot::channel::<()>();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(500));
+                        let _ = tx.send(());
+                    });
+                    let _ = rx.await;
                 } else {
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    let (tx, rx) = oneshot::channel::<()>();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        let _ = tx.send(());
+                    });
+                    let _ = rx.await;
                 }
             }
         }),
