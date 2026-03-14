@@ -3,7 +3,7 @@ use iced::{
     Background, Color, Element, Length,
 };
 
-use crate::app::App;
+use crate::state::App;
 use crate::message::Message;
 use crate::ui::pane::SortKey;
 

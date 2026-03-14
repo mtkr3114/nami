@@ -4,9 +4,11 @@ mod git;
 mod jump;
 mod message;
 mod session;
+mod state;
 mod ui;
+mod update;
 
-use app::App;
+use state::App;
 
 fn main() -> iced::Result {
     let size = App::initial_window_size();

@@ -5,7 +5,7 @@ use iced::{
     Background, Color, Element, Length,
 };
 
-use crate::app::{CopyMoveMode, DialogState};
+use crate::state::{CopyMoveMode, DialogState};
 use crate::message::Message;
 
 pub fn view(state: &DialogState) -> Element<'_, Message> {
