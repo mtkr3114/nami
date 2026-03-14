@@ -73,6 +73,7 @@ pub struct App {
     pub clipboard: Option<ClipboardOp>,
     pub window_size: (f32, f32),
     pub last_error: Option<String>,
+    pub progress_label: Option<String>,
 }
 
 impl App {
@@ -117,6 +118,7 @@ impl App {
             clipboard: None,
             window_size: (win_w, win_h),
             last_error: None,
+            progress_label: None,
         };
         let init_task = app.load_git_task();
         (app, init_task)

@@ -77,6 +77,29 @@ impl App {
         )
     }
 
+    /// コピー・移動を別スレッドで実行し、完了時に CopyMoveDone を発行する（Pf3）
+    fn start_copy_task(&mut self, srcs: Vec<PathBuf>, dst_dir: PathBuf, mode: CopyMoveMode) -> Task<Message> {
+        let count = srcs.len();
+        self.progress_label = Some(match mode {
+            CopyMoveMode::Copy | CopyMoveMode::PasteCopy => format!("コピー中... ({} 件)", count),
+            CopyMoveMode::Move | CopyMoveMode::PasteCut => format!("移動中... ({} 件)", count),
+        });
+        Task::perform(
+            async move {
+                let (tx, rx) = oneshot::channel::<Option<String>>();
+                std::thread::spawn(move || {
+                    let err = match mode {
+                        CopyMoveMode::Copy | CopyMoveMode::PasteCopy => ops::execute_copy_files(&srcs, &dst_dir),
+                        CopyMoveMode::Move | CopyMoveMode::PasteCut => ops::execute_move_files(&srcs, &dst_dir),
+                    };
+                    let _ = tx.send(err);
+                });
+                rx.await.ok().flatten()
+            },
+            Message::CopyMoveDone,
+        )
+    }
+
     pub(crate) fn navigate_active(&mut self, path: PathBuf) -> Task<Message> {
         self.jump_db.record(&path);
         self.jump_db.save();
@@ -394,12 +417,7 @@ impl App {
                         .unwrap_or_default();
                     let conflicts = ops::check_conflicts(&srcs, &dst_dir);
                     if conflicts.is_empty() {
-                        if let Some(e) = ops::execute_copy_files(&srcs, &dst_dir) {
-                            self.set_error(e);
-                        } else {
-                            self.clear_error();
-                        }
-                        self.refresh_sync(); return self.load_git_task();
+                        return self.start_copy_task(srcs, dst_dir, CopyMoveMode::Copy);
                     } else {
                         self.close_overlays();
                         self.dialog = Some(DialogState::OverwriteConfirm {
@@ -415,12 +433,7 @@ impl App {
                         .unwrap_or_default();
                     let conflicts = ops::check_conflicts(&srcs, &dst_dir);
                     if conflicts.is_empty() {
-                        if let Some(e) = ops::execute_move_files(&srcs, &dst_dir) {
-                            self.set_error(e);
-                        } else {
-                            self.clear_error();
-                        }
-                        self.refresh_sync(); return self.load_git_task();
+                        return self.start_copy_task(srcs, dst_dir, CopyMoveMode::Move);
                     } else {
                         self.close_overlays();
                         self.dialog = Some(DialogState::OverwriteConfirm {
@@ -431,16 +444,10 @@ impl App {
             }
             Message::FileOpOverwriteConfirm => {
                 if let Some(DialogState::OverwriteConfirm { srcs, dst_dir, mode, .. }) = self.dialog.take() {
-                    let err = match mode {
-                        CopyMoveMode::Copy | CopyMoveMode::PasteCopy => ops::execute_copy_files(&srcs, &dst_dir),
-                        CopyMoveMode::Move => ops::execute_move_files(&srcs, &dst_dir),
-                        CopyMoveMode::PasteCut => {
-                            self.clipboard = None;
-                            ops::execute_move_files(&srcs, &dst_dir)
-                        }
-                    };
-                    if let Some(e) = err { self.set_error(e); } else { self.clear_error(); }
-                    self.refresh_sync(); return self.load_git_task();
+                    if matches!(mode, CopyMoveMode::PasteCut) {
+                        self.clipboard = None;
+                    }
+                    return self.start_copy_task(srcs, dst_dir, mode);
                 }
             }
             Message::FileOpNewFolderOpen => {
@@ -589,23 +596,18 @@ impl App {
             Message::ClipboardPaste => {
                 if let Some(dst) = self.panes.get(self.active_pane).map(|s| s.current_dir.clone()) {
                     let clipboard_info = match &self.clipboard {
-                        Some(ClipboardOp::Copy(paths)) => Some((paths.clone(), false)),
-                        Some(ClipboardOp::Cut(paths)) => Some((paths.clone(), true)),
+                        Some(ClipboardOp::Copy(paths)) => Some((paths.clone(), CopyMoveMode::PasteCopy)),
+                        Some(ClipboardOp::Cut(paths)) => Some((paths.clone(), CopyMoveMode::PasteCut)),
                         None => None,
                     };
-                    if let Some((srcs, is_cut)) = clipboard_info {
+                    if let Some((srcs, mode)) = clipboard_info {
                         let conflicts = ops::check_conflicts(&srcs, &dst);
                         if conflicts.is_empty() {
-                            let err = if is_cut {
+                            if matches!(mode, CopyMoveMode::PasteCut) {
                                 self.clipboard = None;
-                                ops::execute_move_files(&srcs, &dst)
-                            } else {
-                                ops::execute_copy_files(&srcs, &dst)
-                            };
-                            if let Some(e) = err { self.set_error(e); } else { self.clear_error(); }
-                            self.refresh_sync(); return self.load_git_task();
+                            }
+                            return self.start_copy_task(srcs, dst, mode);
                         } else {
-                            let mode = if is_cut { CopyMoveMode::PasteCut } else { CopyMoveMode::PasteCopy };
                             self.close_overlays();
                             self.dialog = Some(DialogState::OverwriteConfirm {
                                 srcs, dst_dir: dst, conflict_names: conflicts, mode,
@@ -770,6 +772,13 @@ impl App {
                 }
             }
 
+            // ── コピー・移動 非同期完了（Pf3）──
+            Message::CopyMoveDone(err) => {
+                self.progress_label = None;
+                if let Some(e) = err { self.set_error(e); } else { self.clear_error(); }
+                self.refresh_sync(); return self.load_git_task();
+            }
+
             // ── 非同期ロード完了（Pf1/Pf2）──
             Message::DirLoaded(pane, dir, entries) => {
                 if let Some(state) = self.panes.get_mut(pane) {
@@ -799,6 +808,11 @@ impl App {
 }
 
 pub(crate) fn on_key(key: Key, modifiers: Modifiers, app: &App) -> Option<Message> {
+    // コピー・移動中はキー操作を受け付けない
+    if app.progress_label.is_some() {
+        return None;
+    }
+
     let any_overlay = app.jump_open || app.path_input_open || app.drive_open || app.filter_open;
     let dialog = app.dialog.as_ref();
 

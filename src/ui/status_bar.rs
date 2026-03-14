@@ -35,6 +35,27 @@ pub fn view(app: &App) -> Element<'_, Message> {
 
     let mut rows: Vec<Element<Message>> = Vec::new();
 
+    // コピー・移動中は黄色いバーを表示
+    if let Some(label) = &app.progress_label {
+        let progress_bar = container(
+            text(label)
+                .size(12)
+                .color(Color::from_rgb(1.0, 0.85, 0.3)),
+        )
+        .width(Length::Fill)
+        .padding([3, 8])
+        .style(|_theme| container::Style {
+            background: Some(Background::Color(Color::from_rgb(0.15, 0.12, 0.02))),
+            border: iced::Border {
+                color: Color::from_rgb(0.5, 0.4, 0.05),
+                width: 1.0,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        });
+        rows.push(progress_bar.into());
+    }
+
     // エラーがあれば赤いバーを最上段に表示
     if let Some(err) = &app.last_error {
         let err_bar = container(

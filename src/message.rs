@@ -132,4 +132,7 @@ pub enum Message {
     // 非同期ロード完了
     DirLoaded(pane_grid::Pane, PathBuf, Vec<FileEntry>),
     GitLoaded(Option<GitInfo>, Option<GitInfo>),
+
+    // コピー・移動の非同期完了（Pf3）
+    CopyMoveDone(Option<String>),
 }
