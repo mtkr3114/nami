@@ -1,5 +1,7 @@
 pub mod dialog;
 pub mod drive_menu;
+pub mod help;
+pub mod search_bar;
 pub mod filter_bar;
 pub mod file_list;
 pub mod jump_bar;

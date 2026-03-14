@@ -100,42 +100,6 @@ impl PaneState {
         });
     }
 
-    pub fn navigate_to(&mut self, path: PathBuf) {
-        // 現在位置より後ろの履歴を切り捨ててから push
-        self.history.truncate(self.history_pos + 1);
-        self.history.push(path.clone());
-        self.history_pos = self.history.len() - 1;
-
-        self.entries = read_dir(&path, self.show_hidden);
-        self.current_dir = path;
-        self.selected = 0;
-        self.clear_selection();
-        self.apply_sort();
-    }
-
-    pub fn go_back(&mut self) -> bool {
-        if self.history_pos == 0 { return false; }
-        self.history_pos -= 1;
-        let path = self.history[self.history_pos].clone();
-        self.entries = read_dir(&path, self.show_hidden);
-        self.current_dir = path;
-        self.selected = 0;
-        self.clear_selection();
-        self.apply_sort();
-        true
-    }
-
-    pub fn go_forward(&mut self) -> bool {
-        if self.history_pos + 1 >= self.history.len() { return false; }
-        self.history_pos += 1;
-        let path = self.history[self.history_pos].clone();
-        self.entries = read_dir(&path, self.show_hidden);
-        self.current_dir = path;
-        self.selected = 0;
-        self.clear_selection();
-        self.apply_sort();
-        true
-    }
 
     pub fn move_up(&mut self) {
         self.selected = self.selected.saturating_sub(1);
@@ -198,30 +162,52 @@ impl PaneState {
         }
     }
 
-    pub fn go_parent(&mut self) {
-        if let Some(parent) = self.current_dir.parent().map(|p| p.to_path_buf()) {
-            self.navigate_to(parent);
-        }
+
+    /// 選択エントリのパスと種別を返す（エントリは変更しない）
+    pub fn selected_entry_path(&self) -> Option<(PathBuf, bool)> {
+        self.entries.get(self.selected).map(|e| (e.path.clone(), e.is_dir))
     }
 
-    /// ディレクトリなら移動、ファイルならそのパスを返す
-    pub fn enter_selected(&mut self) -> Option<PathBuf> {
-        let entry = self.entries.get(self.selected)?;
-        if entry.is_dir {
-            let path = entry.path.clone();
-            self.navigate_to(path);
-            None
-        } else {
-            Some(entry.path.clone())
-        }
-    }
+    // ── 非同期ロード用メソッド ───────────────────────────────────────────
 
-    pub fn refresh(&mut self) {
-        let sel = self.selected;
-        self.entries = read_dir(&self.current_dir, self.show_hidden);
-        self.apply_sort();
-        self.selected = sel.min(self.entries.len().saturating_sub(1));
+    /// 履歴・current_dir・selected だけ更新し entries は空にする（非同期ロード前に呼ぶ）
+    pub fn begin_navigate(&mut self, path: PathBuf) {
+        self.history.truncate(self.history_pos + 1);
+        self.history.push(path.clone());
+        self.history_pos = self.history.len() - 1;
+        self.current_dir = path;
+        self.selected = 0;
         self.clear_selection();
+        self.entries.clear();
+    }
+
+    /// 戻るナビゲーション（entries は空にする）
+    pub fn begin_go_back(&mut self) -> bool {
+        if self.history_pos == 0 { return false; }
+        self.history_pos -= 1;
+        self.current_dir = self.history[self.history_pos].clone();
+        self.selected = 0;
+        self.clear_selection();
+        self.entries.clear();
+        true
+    }
+
+    /// 進むナビゲーション（entries は空にする）
+    pub fn begin_go_forward(&mut self) -> bool {
+        if self.history_pos + 1 >= self.history.len() { return false; }
+        self.history_pos += 1;
+        self.current_dir = self.history[self.history_pos].clone();
+        self.selected = 0;
+        self.clear_selection();
+        self.entries.clear();
+        true
+    }
+
+    /// 非同期でロードしたエントリを適用してソートする
+    pub fn set_entries(&mut self, entries: Vec<FileEntry>) {
+        self.entries = entries;
+        self.selected = self.selected.min(self.entries.len().saturating_sub(1));
+        self.apply_sort();
     }
 
     /// snap_to 用のスクロール比率 (0.0–1.0)
@@ -231,5 +217,141 @@ impl PaneState {
             return 0.0;
         }
         self.selected as f32 / (total - 1) as f32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fs::entry::FileEntry;
+
+    fn make_entry(name: &str, is_dir: bool) -> FileEntry {
+        FileEntry {
+            name: name.to_string(),
+            path: PathBuf::from(format!("/fake/{}", name)),
+            is_dir,
+            size: 0,
+            modified: None,
+        }
+    }
+
+    fn pane_with_entries(entries: Vec<FileEntry>) -> PaneState {
+        let mut p = PaneState {
+            current_dir: PathBuf::from("/fake"),
+            entries,
+            selected: 0,
+            scroll_key: "test".to_string(),
+            sort_key: SortKey::Name,
+            sort_asc: true,
+            show_hidden: false,
+            history: vec![PathBuf::from("/fake")],
+            history_pos: 0,
+            selected_indices: HashSet::new(),
+            anchor: None,
+        };
+        p.apply_sort();
+        p
+    }
+
+    #[test]
+    fn sort_key_next_cycles() {
+        assert_eq!(SortKey::Name.next(), SortKey::Size);
+        assert_eq!(SortKey::Size.next(), SortKey::Date);
+        assert_eq!(SortKey::Date.next(), SortKey::Ext);
+        assert_eq!(SortKey::Ext.next(), SortKey::Name);
+    }
+
+    #[test]
+    fn scroll_ratio_empty() {
+        let p = pane_with_entries(vec![]);
+        assert_eq!(p.scroll_ratio(), 0.0);
+    }
+
+    #[test]
+    fn scroll_ratio_single() {
+        let p = pane_with_entries(vec![make_entry("a.txt", false)]);
+        assert_eq!(p.scroll_ratio(), 0.0);
+    }
+
+    #[test]
+    fn scroll_ratio_middle() {
+        let mut p = pane_with_entries(vec![
+            make_entry("a.txt", false),
+            make_entry("b.txt", false),
+            make_entry("c.txt", false),
+        ]);
+        p.selected = 1;
+        assert!((p.scroll_ratio() - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn range_select_down() {
+        let mut p = pane_with_entries(vec![
+            make_entry("a.txt", false),
+            make_entry("b.txt", false),
+            make_entry("c.txt", false),
+        ]);
+        p.anchor = Some(0);
+        p.range_select(true);
+        assert!(p.selected_indices.contains(&0));
+        assert!(p.selected_indices.contains(&1));
+        assert_eq!(p.selected, 1);
+    }
+
+    #[test]
+    fn range_select_up() {
+        let mut p = pane_with_entries(vec![
+            make_entry("a.txt", false),
+            make_entry("b.txt", false),
+            make_entry("c.txt", false),
+        ]);
+        p.selected = 2;
+        p.anchor = Some(2);
+        p.range_select(false);
+        assert!(p.selected_indices.contains(&1));
+        assert!(p.selected_indices.contains(&2));
+        assert_eq!(p.selected, 1);
+    }
+
+    #[test]
+    fn effective_paths_cursor_only() {
+        let entries = vec![make_entry("a.txt", false), make_entry("b.txt", false)];
+        let p = pane_with_entries(entries);
+        let paths = p.effective_paths();
+        assert_eq!(paths.len(), 1);
+        assert!(paths[0].to_string_lossy().contains("a.txt"));
+    }
+
+    #[test]
+    fn effective_paths_multi_selected() {
+        let entries = vec![
+            make_entry("a.txt", false),
+            make_entry("b.txt", false),
+            make_entry("c.txt", false),
+        ];
+        let mut p = pane_with_entries(entries);
+        p.selected_indices.insert(0);
+        p.selected_indices.insert(2);
+        let paths = p.effective_paths();
+        assert_eq!(paths.len(), 2);
+    }
+
+    #[test]
+    fn begin_navigate_clears_entries() {
+        let entries = vec![make_entry("a.txt", false)];
+        let mut p = pane_with_entries(entries);
+        p.begin_navigate(PathBuf::from("/other"));
+        assert!(p.entries.is_empty());
+        assert_eq!(p.current_dir, PathBuf::from("/other"));
+    }
+
+    #[test]
+    fn dirs_sorted_before_files() {
+        let entries = vec![
+            make_entry("z_file.txt", false),
+            make_entry("a_dir", true),
+        ];
+        let p = pane_with_entries(entries);
+        assert!(p.entries[0].is_dir);
     }
 }

@@ -1,6 +1,6 @@
 use std::{
-    path::{Path, PathBuf},
-    time::{Duration, Instant},
+    path::PathBuf,
+    time::{Duration, Instant, SystemTime},
 };
 
 use iced::{
@@ -11,12 +11,12 @@ use iced::{
 };
 
 use arboard;
-use crate::fs::watch_sub;
+use crate::fs::{entry::read_dir, ops, ops::SearchResult, watch_sub};
 use crate::git::status::{get_git_info, GitInfo};
 use crate::jump::db::{JumpDb, JumpEntry};
 use crate::message::Message;
 use crate::session::store::{self as session, Session};
-use crate::ui::{dialog, drive_menu, file_list, filter_bar, jump_bar, pane::PaneState, path_input, sidebar, status_bar};
+use crate::ui::{dialog, drive_menu, file_list, filter_bar, help, jump_bar, pane::PaneState, path_input, search_bar, sidebar, status_bar};
 
 fn event_listener(
     ev: Event,
@@ -62,6 +62,13 @@ pub enum DialogState {
         conflict_names: Vec<String>,
         mode: CopyMoveMode,
     },
+    Properties {
+        name: String,
+        path: PathBuf,
+        is_dir: bool,
+        size: u64,
+        modified: Option<SystemTime>,
+    },
 }
 
 pub struct App {
@@ -82,6 +89,11 @@ pub struct App {
     pub dialog: Option<DialogState>,
     pub filter_open: bool,
     pub filter_value: String,
+    pub help_open: bool,
+    pub search_open: bool,
+    pub search_query: String,
+    pub search_results: Vec<SearchResult>,
+    pub search_selected: usize,
     pub clipboard: Option<ClipboardOp>,
     pub window_size: (f32, f32),
     pub last_error: Option<String>,
@@ -101,34 +113,37 @@ impl App {
             .map(|(p, _)| p);
 
         let jump_db = JumpDb::load();
-        let git_info = panes.get(left_pane).and_then(|s| get_git_info(&s.current_dir));
         let available_drives = drive_menu::list_drives();
 
-        (
-            Self {
-                panes,
-                active_pane: left_pane,
-                last_click: None,
-                jump_open: false,
-                jump_query: String::new(),
-                jump_results: vec![],
-                jump_selected: 0,
-                jump_db,
-                drive_open: false,
-                available_drives,
-                path_input_open: false,
-                path_input_value: String::new(),
-                git_info,
-                other_git_info: None,
-                dialog: None,
-                filter_open: false,
-                filter_value: String::new(),
-                clipboard: None,
-                window_size: (win_w, win_h),
-                last_error: None,
-            },
-            Task::none(),
-        )
+        let app = Self {
+            panes,
+            active_pane: left_pane,
+            last_click: None,
+            jump_open: false,
+            jump_query: String::new(),
+            jump_results: vec![],
+            jump_selected: 0,
+            jump_db,
+            drive_open: false,
+            available_drives,
+            path_input_open: false,
+            path_input_value: String::new(),
+            git_info: None,
+            other_git_info: None,
+            dialog: None,
+            filter_open: false,
+            filter_value: String::new(),
+            help_open: false,
+            search_open: false,
+            search_query: String::new(),
+            search_results: vec![],
+            search_selected: 0,
+            clipboard: None,
+            window_size: (win_w, win_h),
+            last_error: None,
+        };
+        let init_task = app.load_git_task();
+        (app, init_task)
     }
 
     /// 起動時のウィンドウサイズをセッションから取得（main.rs で使用）
@@ -138,13 +153,57 @@ impl App {
             .unwrap_or(iced::Size { width: 1280.0, height: 800.0 })
     }
 
-    fn refresh_git(&mut self) {
-        self.git_info = self.panes.get(self.active_pane)
-            .and_then(|s| get_git_info(&s.current_dir));
+    /// 非同期で両ペインの git 情報を取得する Task を返す（Pf2）
+    fn load_git_task(&self) -> Task<Message> {
         let active = self.active_pane;
-        self.other_git_info = self.panes.iter()
+        let active_dir = self.panes.get(active).map(|s| s.current_dir.clone());
+        let other_dir = self.panes.iter()
             .find(|(p, _)| **p != active)
-            .and_then(|(_, s)| get_git_info(&s.current_dir));
+            .map(|(_, s)| s.current_dir.clone());
+
+        Task::perform(
+            async move {
+                let g1 = if let Some(d) = active_dir {
+                    tokio::task::spawn_blocking(move || get_git_info(&d)).await.ok().flatten()
+                } else {
+                    None
+                };
+                let g2 = if let Some(d) = other_dir {
+                    tokio::task::spawn_blocking(move || get_git_info(&d)).await.ok().flatten()
+                } else {
+                    None
+                };
+                (g1, g2)
+            },
+            |pair| Message::GitLoaded(pair.0, pair.1),
+        )
+    }
+
+    /// 指定ペインのディレクトリを非同期で読み込む Task を返す（Pf1）
+    fn load_dir_task(&self, pane: pane_grid::Pane) -> Task<Message> {
+        if let Some(state) = self.panes.get(pane) {
+            let path = state.current_dir.clone();
+            let path_msg = path.clone();
+            let show_hidden = state.show_hidden;
+            Task::perform(
+                async move {
+                    tokio::task::spawn_blocking(move || read_dir(&path, show_hidden))
+                        .await
+                        .unwrap_or_default()
+                },
+                move |entries| Message::DirLoaded(pane, path_msg.clone(), entries),
+            )
+        } else {
+            Task::none()
+        }
+    }
+
+    /// 全ペインの再読み込み Task を返す
+    fn refresh_task(&self) -> Task<Message> {
+        let pane_tasks: Vec<Task<Message>> = self.panes.iter()
+            .map(|(pane, _)| self.load_dir_task(*pane))
+            .collect();
+        Task::batch(pane_tasks)
     }
 
     pub fn save_session(&self) {
@@ -171,15 +230,19 @@ impl App {
     }
 
     fn navigate_active(&mut self, path: PathBuf) -> Task<Message> {
-        if let Some(state) = self.panes.get_mut(self.active_pane) {
-            state.navigate_to(path.clone());
-        }
         self.jump_db.record(&path);
         self.jump_db.save();
-        self.refresh_git();
         self.save_session();
         self.clear_error();
-        self.scroll_to_selected()
+        if let Some(state) = self.panes.get_mut(self.active_pane) {
+            state.begin_navigate(path);
+        }
+        let pane = self.active_pane;
+        Task::batch([
+            self.load_dir_task(pane),
+            self.load_git_task(),
+            self.scroll_to_selected(),
+        ])
     }
 
     fn close_overlays(&mut self) {
@@ -192,6 +255,11 @@ impl App {
         self.dialog = None;
         self.filter_open = false;
         self.filter_value.clear();
+        self.help_open = false;
+        self.search_open = false;
+        self.search_query.clear();
+        self.search_results.clear();
+        self.search_selected = 0;
     }
 
     fn set_error(&mut self, msg: impl Into<String>) {
@@ -200,15 +268,6 @@ impl App {
 
     fn clear_error(&mut self) {
         self.last_error = None;
-    }
-
-    fn refresh_all_panes(&mut self) {
-        let all: Vec<_> = self.panes.iter().map(|(p, _)| *p).collect();
-        for p in all {
-            if let Some(s) = self.panes.get_mut(p) {
-                s.refresh();
-            }
-        }
     }
 
     /// フィルタ中の上下移動: filtered indices の中で selected を動かす
@@ -263,39 +322,27 @@ impl App {
                 return self.scroll_to_selected();
             }
             Message::EnterSelected => {
-                let file_path =
-                    self.panes.get_mut(self.active_pane).and_then(|s| s.enter_selected());
-                if let Some(file) = file_path {
-                    let _ = std::process::Command::new("cmd")
-                        .args(["/C", "start", "", &file.to_string_lossy()])
-                        .spawn();
-                } else {
-                    let dir =
-                        self.panes.get(self.active_pane).map(|s| s.current_dir.clone());
-                    if let Some(dir) = dir {
-                        self.jump_db.record(&dir);
-                        self.jump_db.save();
-                        self.refresh_git();
-                        self.save_session();
-                        return self.scroll_to_selected();
+                let action = self.panes.get(self.active_pane)
+                    .and_then(|s| s.selected_entry_path());
+                if let Some((path, is_dir)) = action {
+                    if is_dir {
+                        return self.navigate_active(path);
+                    } else {
+                        let _ = std::process::Command::new("cmd")
+                            .args(["/C", "start", "", &path.to_string_lossy()])
+                            .spawn();
                     }
                 }
             }
             Message::GoParent => {
-                let dir = self.panes.get_mut(self.active_pane).map(|s| {
-                    s.go_parent();
-                    s.current_dir.clone()
-                });
-                if let Some(dir) = dir {
-                    self.jump_db.record(&dir);
-                    self.jump_db.save();
-                    self.refresh_git();
-                    self.save_session();
-                    return self.scroll_to_selected();
+                let parent = self.panes.get(self.active_pane)
+                    .and_then(|s| s.current_dir.parent().map(|p| p.to_path_buf()));
+                if let Some(parent) = parent {
+                    return self.navigate_active(parent);
                 }
             }
             Message::Refresh => {
-                self.refresh_all_panes();
+                return Task::batch([self.refresh_task(), self.load_git_task()]);
             }
             Message::TabSwitch => {
                 let others: Vec<_> = self
@@ -306,12 +353,12 @@ impl App {
                     .collect();
                 if let Some(&other) = others.first() {
                     self.active_pane = other;
-                    self.refresh_git();
+                    return self.load_git_task();
                 }
             }
             Message::PaneClicked(pane) => {
                 self.active_pane = pane;
-                self.refresh_git();
+                return self.load_git_task();
             }
             Message::PaneResized(ev) => {
                 self.panes.resize(ev.split, ev.ratio);
@@ -333,7 +380,6 @@ impl App {
                 if let Some(s) = self.panes.get_mut(pane) {
                     s.selected = index;
                 }
-                self.refresh_git();
 
                 if is_double {
                     self.last_click = None;
@@ -343,21 +389,11 @@ impl App {
             }
 
             Message::Tick => {
-                self.refresh_all_panes();
+                return self.refresh_task();
             }
 
             Message::RawKeyPress(key, modifiers) => {
-                let msg = on_key(
-                    key,
-                    modifiers,
-                    self.jump_open,
-                    self.jump_selected,
-                    self.jump_results.len(),
-                    self.path_input_open,
-                    self.drive_open,
-                    self.dialog.as_ref(),
-                    self.filter_open,
-                );
+                let msg = on_key(key, modifiers, self);
                 if let Some(m) = msg {
                     return self.update(m);
                 }
@@ -492,7 +528,7 @@ impl App {
                             }
                         }
                     }
-                    self.refresh_all_panes();
+                    return self.refresh_task();
                 }
             }
             Message::FileOpDeleteOpen => {
@@ -524,7 +560,7 @@ impl App {
                     } else {
                         self.clear_error();
                     }
-                    self.refresh_all_panes();
+                    return self.refresh_task();
                 }
             }
             Message::FileOpCopyToOther => {
@@ -532,14 +568,14 @@ impl App {
                     let srcs = self.panes.get(self.active_pane)
                         .map(|s| s.effective_paths())
                         .unwrap_or_default();
-                    let conflicts = check_conflicts(&srcs, &dst_dir);
+                    let conflicts = ops::check_conflicts(&srcs, &dst_dir);
                     if conflicts.is_empty() {
-                        if let Some(e) = execute_copy_files(&srcs, &dst_dir) {
+                        if let Some(e) = ops::execute_copy_files(&srcs, &dst_dir) {
                             self.set_error(e);
                         } else {
                             self.clear_error();
                         }
-                        self.refresh_all_panes();
+                        return self.refresh_task();
                     } else {
                         self.close_overlays();
                         self.dialog = Some(DialogState::OverwriteConfirm {
@@ -553,14 +589,14 @@ impl App {
                     let srcs = self.panes.get(self.active_pane)
                         .map(|s| s.effective_paths())
                         .unwrap_or_default();
-                    let conflicts = check_conflicts(&srcs, &dst_dir);
+                    let conflicts = ops::check_conflicts(&srcs, &dst_dir);
                     if conflicts.is_empty() {
-                        if let Some(e) = execute_move_files(&srcs, &dst_dir) {
+                        if let Some(e) = ops::execute_move_files(&srcs, &dst_dir) {
                             self.set_error(e);
                         } else {
                             self.clear_error();
                         }
-                        self.refresh_all_panes();
+                        return self.refresh_task();
                     } else {
                         self.close_overlays();
                         self.dialog = Some(DialogState::OverwriteConfirm {
@@ -572,15 +608,15 @@ impl App {
             Message::FileOpOverwriteConfirm => {
                 if let Some(DialogState::OverwriteConfirm { srcs, dst_dir, mode, .. }) = self.dialog.take() {
                     let err = match mode {
-                        CopyMoveMode::Copy | CopyMoveMode::PasteCopy => execute_copy_files(&srcs, &dst_dir),
-                        CopyMoveMode::Move => execute_move_files(&srcs, &dst_dir),
+                        CopyMoveMode::Copy | CopyMoveMode::PasteCopy => ops::execute_copy_files(&srcs, &dst_dir),
+                        CopyMoveMode::Move => ops::execute_move_files(&srcs, &dst_dir),
                         CopyMoveMode::PasteCut => {
                             self.clipboard = None;
-                            execute_move_files(&srcs, &dst_dir)
+                            ops::execute_move_files(&srcs, &dst_dir)
                         }
                     };
                     if let Some(e) = err { self.set_error(e); } else { self.clear_error(); }
-                    self.refresh_all_panes();
+                    return self.refresh_task();
                 }
             }
             Message::FileOpNewFolderOpen => {
@@ -606,7 +642,7 @@ impl App {
                             }
                         }
                     }
-                    self.refresh_all_panes();
+                    return self.refresh_task();
                 }
             }
             Message::FileOpDialogClose => {
@@ -629,31 +665,61 @@ impl App {
                     s.selected = s.selected.min(s.entries.len().saturating_sub(1));
                 }
             }
+            Message::SortByColumn(pane, key) => {
+                if let Some(s) = self.panes.get_mut(pane) {
+                    if s.sort_key == key {
+                        s.sort_asc = !s.sort_asc;
+                    } else {
+                        s.sort_key = key;
+                        s.sort_asc = true;
+                    }
+                    s.apply_sort();
+                    s.selected = s.selected.min(s.entries.len().saturating_sub(1));
+                }
+            }
 
             // ── 隠しファイル ──
             Message::ToggleHidden => {
                 if let Some(s) = self.panes.get_mut(self.active_pane) {
                     s.show_hidden = !s.show_hidden;
-                    s.refresh();
+                    s.entries.clear();
                 }
+                let pane = self.active_pane;
+                return self.load_dir_task(pane);
             }
 
             // ── 履歴ナビゲーション ──
             Message::GoBack => {
-                if let Some(s) = self.panes.get_mut(self.active_pane) {
-                    s.go_back();
+                let navigated = if let Some(s) = self.panes.get_mut(self.active_pane) {
+                    s.begin_go_back()
+                } else {
+                    false
+                };
+                if navigated {
+                    self.save_session();
+                    let pane = self.active_pane;
+                    return Task::batch([
+                        self.load_dir_task(pane),
+                        self.load_git_task(),
+                        self.scroll_to_selected(),
+                    ]);
                 }
-                self.refresh_git();
-                self.save_session();
-                return self.scroll_to_selected();
             }
             Message::GoForward => {
-                if let Some(s) = self.panes.get_mut(self.active_pane) {
-                    s.go_forward();
+                let navigated = if let Some(s) = self.panes.get_mut(self.active_pane) {
+                    s.begin_go_forward()
+                } else {
+                    false
+                };
+                if navigated {
+                    self.save_session();
+                    let pane = self.active_pane;
+                    return Task::batch([
+                        self.load_dir_task(pane),
+                        self.load_git_task(),
+                        self.scroll_to_selected(),
+                    ]);
                 }
-                self.refresh_git();
-                self.save_session();
-                return self.scroll_to_selected();
             }
 
             // ── ウィンドウリサイズ ──
@@ -711,16 +777,16 @@ impl App {
                         None => None,
                     };
                     if let Some((srcs, is_cut)) = clipboard_info {
-                        let conflicts = check_conflicts(&srcs, &dst);
+                        let conflicts = ops::check_conflicts(&srcs, &dst);
                         if conflicts.is_empty() {
                             let err = if is_cut {
                                 self.clipboard = None;
-                                execute_move_files(&srcs, &dst)
+                                ops::execute_move_files(&srcs, &dst)
                             } else {
-                                execute_copy_files(&srcs, &dst)
+                                ops::execute_copy_files(&srcs, &dst)
                             };
                             if let Some(e) = err { self.set_error(e); } else { self.clear_error(); }
-                            self.refresh_all_panes();
+                            return self.refresh_task();
                         } else {
                             let mode = if is_cut { CopyMoveMode::PasteCut } else { CopyMoveMode::PasteCopy };
                             self.close_overlays();
@@ -759,7 +825,7 @@ impl App {
                         }
                     }
                     if let Some(e) = first_err { self.set_error(e); } else { self.clear_error(); }
-                    self.refresh_all_panes();
+                    return self.refresh_task();
                 }
             }
 
@@ -804,8 +870,105 @@ impl App {
                             }
                         }
                     }
-                    self.refresh_all_panes();
+                    return self.refresh_task();
                 }
+            }
+
+            // ── ファイルプロパティ ──
+            Message::FilePropertiesOpen => {
+                let props = self.panes.get(self.active_pane)
+                    .and_then(|s| s.entries.get(s.selected))
+                    .map(|entry| {
+                        let size = if entry.is_dir {
+                            ops::dir_size(&entry.path)
+                        } else {
+                            entry.size
+                        };
+                        (entry.name.clone(), entry.path.clone(), entry.is_dir, size, entry.modified)
+                    });
+                if let Some((name, path, is_dir, size, modified)) = props {
+                    self.close_overlays();
+                    self.dialog = Some(DialogState::Properties { name, path, is_dir, size, modified });
+                }
+            }
+
+            // ── ヘルプ ──
+            Message::HelpOpen => {
+                self.close_overlays();
+                self.help_open = true;
+            }
+            Message::HelpClose => {
+                self.help_open = false;
+            }
+
+            // ── 再帰ファイル検索 ──
+            Message::SearchOpen => {
+                self.close_overlays();
+                self.search_open = true;
+                return text_input::focus("search-input");
+            }
+            Message::SearchClose => {
+                self.close_overlays();
+            }
+            Message::SearchQueryChanged(v) => {
+                self.search_query = v;
+                self.search_selected = 0;
+                if self.search_query.is_empty() {
+                    self.search_results.clear();
+                } else {
+                    let dir = self.panes.get(self.active_pane)
+                        .map(|s| s.current_dir.clone())
+                        .unwrap_or_default();
+                    self.search_results = ops::search_files(&dir, &self.search_query, 200);
+                }
+            }
+            Message::SearchResultSelect(i) => {
+                self.search_selected = i;
+            }
+            Message::SearchConfirm => {
+                if let Some(result) = self.search_results.get(self.search_selected) {
+                    let path = result.path.clone();
+                    let is_dir = result.is_dir;
+                    let file_name = if !is_dir {
+                        path.file_name().map(|n| n.to_os_string())
+                    } else {
+                        None
+                    };
+                    let target = if is_dir {
+                        path.clone()
+                    } else {
+                        path.parent().map(|p| p.to_path_buf()).unwrap_or(path.clone())
+                    };
+                    self.close_overlays();
+                    let task = self.navigate_active(target);
+                    if let Some(name) = file_name {
+                        if let Some(state) = self.panes.get_mut(self.active_pane) {
+                            if let Some(idx) = state.entries.iter().position(|e| {
+                                e.path.file_name() == Some(name.as_os_str())
+                            }) {
+                                state.selected = idx;
+                            }
+                        }
+                    }
+                    return task;
+                }
+            }
+
+            // ── 非同期ロード完了（Pf1/Pf2）──
+            Message::DirLoaded(pane, dir, entries) => {
+                if let Some(state) = self.panes.get_mut(pane) {
+                    // 別ディレクトリへ再ナビゲート済みなら無視
+                    if state.current_dir == dir {
+                        state.set_entries(entries);
+                    }
+                }
+                if pane == self.active_pane {
+                    return self.scroll_to_selected();
+                }
+            }
+            Message::GitLoaded(active_git, other_git) => {
+                self.git_info = active_git;
+                self.other_git_info = other_git;
             }
 
             // ── エラー通知 ──
@@ -867,6 +1030,12 @@ impl App {
                 .unwrap_or((0, 0));
             col.push(filter_bar::view(&self.filter_value, hit, total));
         }
+        if self.search_open {
+            col.push(search_bar::view(&self.search_query, &self.search_results, self.search_selected));
+        }
+        if self.help_open {
+            col.push(help::view());
+        }
         if let Some(dlg) = &self.dialog {
             col.push(dialog::view(dlg));
         }
@@ -886,18 +1055,32 @@ impl App {
     }
 }
 
-fn on_key(
-    key: Key,
-    modifiers: Modifiers,
-    jump_open: bool,
-    jump_selected: usize,
-    jump_results_len: usize,
-    path_input_open: bool,
-    drive_open: bool,
-    dialog: Option<&DialogState>,
-    filter_open: bool,
-) -> Option<Message> {
-    let any_overlay = jump_open || path_input_open || drive_open || filter_open;
+fn on_key(key: Key, modifiers: Modifiers, app: &App) -> Option<Message> {
+    let any_overlay = app.jump_open || app.path_input_open || app.drive_open || app.filter_open;
+    let dialog = app.dialog.as_ref();
+
+    // 検索が開いている場合: ↑↓/Enter/Esc のみ処理
+    if app.search_open {
+        let len = app.search_results.len();
+        return match key {
+            Key::Named(Named::Escape) => Some(Message::SearchClose),
+            Key::Named(Named::ArrowUp) => {
+                Some(Message::SearchResultSelect(app.search_selected.saturating_sub(1)))
+            }
+            Key::Named(Named::ArrowDown) => Some(Message::SearchResultSelect(
+                (app.search_selected + 1).min(len.saturating_sub(1)),
+            )),
+            _ => None,
+        };
+    }
+
+    // ヘルプが開いている場合: Esc のみ処理
+    if app.help_open {
+        return match &key {
+            Key::Named(Named::Escape) => Some(Message::HelpClose),
+            _ => None,
+        };
+    }
 
     // ダイアログが開いている場合: Esc / Enter のみ処理
     if dialog.is_some() {
@@ -914,11 +1097,11 @@ fn on_key(
 
     if any_overlay {
         if let Key::Named(Named::Escape) = &key {
-            return if jump_open {
+            return if app.jump_open {
                 Some(Message::JumpBarClose)
-            } else if path_input_open {
+            } else if app.path_input_open {
                 Some(Message::PathInputClose)
-            } else if filter_open {
+            } else if app.filter_open {
                 Some(Message::FilterClose)
             } else {
                 Some(Message::DriveMenuClose)
@@ -926,19 +1109,20 @@ fn on_key(
         }
     }
 
-    if jump_open {
+    if app.jump_open {
+        let len = app.jump_results.len();
         return match key {
             Key::Named(Named::ArrowUp) => {
-                Some(Message::JumpResultSelect(jump_selected.saturating_sub(1)))
+                Some(Message::JumpResultSelect(app.jump_selected.saturating_sub(1)))
             }
             Key::Named(Named::ArrowDown) => Some(Message::JumpResultSelect(
-                (jump_selected + 1).min(jump_results_len.saturating_sub(1)),
+                (app.jump_selected + 1).min(len.saturating_sub(1)),
             )),
             _ => None,
         };
     }
 
-    if filter_open {
+    if app.filter_open {
         return match key {
             Key::Named(Named::ArrowUp) => Some(Message::MoveUp),
             Key::Named(Named::ArrowDown) => Some(Message::MoveDown),
@@ -947,7 +1131,7 @@ fn on_key(
         };
     }
 
-    if path_input_open || drive_open {
+    if app.path_input_open || app.drive_open {
         return None;
     }
 
@@ -956,6 +1140,7 @@ fn on_key(
         Key::Named(Named::ArrowDown) if modifiers.shift() => Some(Message::MultiSelectRangeDown),
         Key::Named(Named::ArrowUp) => Some(Message::MoveUp),
         Key::Named(Named::ArrowDown) => Some(Message::MoveDown),
+        Key::Named(Named::Enter) if modifiers.alt() => Some(Message::FilePropertiesOpen),
         Key::Named(Named::Enter) => Some(Message::EnterSelected),
         Key::Named(Named::Backspace) => Some(Message::GoParent),
         Key::Named(Named::Tab) => Some(Message::TabSwitch),
@@ -966,10 +1151,12 @@ fn on_key(
         Key::Named(Named::F7) => Some(Message::FileOpNewFolderOpen),
         Key::Named(Named::F8) => Some(Message::FileOpDeleteOpen),
         Key::Character(ref c) if c == "r" && modifiers.control() => Some(Message::Refresh),
+        Key::Character(ref c) if c == "f" && modifiers.control() => Some(Message::SearchOpen),
         Key::Character(ref c) if c == "j" && modifiers.control() => Some(Message::JumpBarOpen),
         Key::Character(ref c) if c == "d" && modifiers.control() => Some(Message::DriveMenuOpen),
         Key::Character(ref c) if c == "l" && modifiers.control() => Some(Message::PathInputOpen),
         Key::Character(ref c) if c == "/" => Some(Message::FilterOpen),
+        Key::Character(ref c) if c == "?" => Some(Message::HelpOpen),
         Key::Character(ref c) if c == "s" && modifiers.control() && modifiers.shift() => Some(Message::SortToggleDir),
         Key::Character(ref c) if c == "s" && modifiers.control() => Some(Message::SortCycle),
         Key::Character(ref c) if c == "h" && modifiers.control() => Some(Message::ToggleHidden),
@@ -987,70 +1174,3 @@ fn on_key(
     }
 }
 
-fn copy_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
-    if src.is_dir() {
-        std::fs::create_dir_all(dst)?;
-        for entry in std::fs::read_dir(src)? {
-            let entry = entry?;
-            copy_recursive(&entry.path(), &dst.join(entry.file_name()))?;
-        }
-    } else {
-        std::fs::copy(src, dst)?;
-    }
-    Ok(())
-}
-
-fn check_conflicts(srcs: &[PathBuf], dst_dir: &Path) -> Vec<String> {
-    srcs.iter()
-        .filter_map(|src| {
-            let name = src.file_name()?;
-            if dst_dir.join(name).exists() {
-                Some(name.to_string_lossy().into_owned())
-            } else {
-                None
-            }
-        })
-        .collect()
-}
-
-fn execute_copy_files(srcs: &[PathBuf], dst_dir: &Path) -> Option<String> {
-    let mut first_err: Option<String> = None;
-    for src in srcs {
-        if let Some(name) = src.file_name() {
-            let dst = dst_dir.join(name);
-            let result = if src.is_dir() {
-                copy_recursive(src, &dst)
-            } else {
-                std::fs::copy(src, &dst).map(|_| ())
-            };
-            if let Err(e) = result {
-                if first_err.is_none() {
-                    first_err = Some(format!("コピーに失敗: {}", e));
-                }
-            }
-        }
-    }
-    first_err
-}
-
-fn execute_move_files(srcs: &[PathBuf], dst_dir: &Path) -> Option<String> {
-    let mut first_err: Option<String> = None;
-    for src in srcs {
-        if let Some(name) = src.file_name() {
-            let dst = dst_dir.join(name);
-            let result = if std::fs::rename(src, &dst).is_ok() {
-                Ok(())
-            } else if src.is_dir() {
-                copy_recursive(src, &dst).and_then(|_| std::fs::remove_dir_all(src))
-            } else {
-                std::fs::copy(src, &dst).map(|_| ()).and_then(|_| std::fs::remove_file(src))
-            };
-            if let Err(e) = result {
-                if first_err.is_none() {
-                    first_err = Some(format!("移動に失敗: {}", e));
-                }
-            }
-        }
-    }
-    first_err
-}

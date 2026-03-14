@@ -16,4 +16,4 @@ notify = "6"
 dirs = "5"
 trash = "3"
 arboard = "3"
-tokio = { version = "1", features = ["time"] }
+tokio = { version = "1", features = ["time", "rt"] }

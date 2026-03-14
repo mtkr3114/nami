@@ -5,6 +5,10 @@ use iced::{
     widget::pane_grid,
 };
 
+use crate::fs::entry::FileEntry;
+use crate::git::status::GitInfo;
+use crate::ui::pane::SortKey;
+
 #[derive(Debug, Clone)]
 pub enum Message {
     // キーボードナビゲーション
@@ -62,9 +66,10 @@ pub enum Message {
     FilterChanged(String),
     FilterClose,
 
-    // ソート (Ctrl+S / Ctrl+Shift+S)
+    // ソート (Ctrl+S / Ctrl+Shift+S / 列ヘッダクリック)
     SortCycle,
     SortToggleDir,
+    SortByColumn(pane_grid::Pane, SortKey),
 
     // 隠しファイル表示切り替え (Ctrl+H)
     ToggleHidden,
@@ -75,6 +80,20 @@ pub enum Message {
 
     // ゴミ箱送付 (Delete)
     TrashSelected,
+
+    // ヘルプ画面 (?)
+    HelpOpen,
+    HelpClose,
+
+    // 再帰ファイル検索 (Ctrl+F)
+    SearchOpen,
+    SearchClose,
+    SearchQueryChanged(String),
+    SearchResultSelect(usize),
+    SearchConfirm,
+
+    // ファイルプロパティ (Alt+Enter)
+    FilePropertiesOpen,
 
     // ターミナルをここで開く (Ctrl+T)
     OpenTerminal,
@@ -109,4 +128,8 @@ pub enum Message {
     // 定期タイマー（将来のwatcher統合用）
     #[allow(dead_code)]
     Tick,
+
+    // 非同期ロード完了
+    DirLoaded(pane_grid::Pane, PathBuf, Vec<FileEntry>),
+    GitLoaded(Option<GitInfo>, Option<GitInfo>),
 }

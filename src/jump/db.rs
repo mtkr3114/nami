@@ -125,3 +125,68 @@ fn now_secs() -> u64 {
         .map(|d| d.as_secs())
         .unwrap_or(0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(visits: u32, last_visit: u64) -> JumpEntry {
+        JumpEntry { path: PathBuf::from("/"), visits, last_visit }
+    }
+
+    #[test]
+    fn score_boundary_within_hour() {
+        // elapsed 0 と 3600 は両方 decay=4.0
+        assert_eq!(entry(1, 0).score(0), 4.0);
+        assert_eq!(entry(1, 0).score(3600), 4.0);
+    }
+
+    #[test]
+    fn score_boundary_within_day() {
+        // elapsed 3601 から decay=2.0
+        assert_eq!(entry(1, 0).score(3601), 2.0);
+        assert_eq!(entry(1, 0).score(86400), 2.0);
+    }
+
+    #[test]
+    fn score_boundary_within_week() {
+        assert_eq!(entry(1, 0).score(86401), 0.5);
+        assert_eq!(entry(1, 0).score(604800), 0.5);
+    }
+
+    #[test]
+    fn score_old() {
+        assert_eq!(entry(1, 0).score(604801), 0.25);
+        assert_eq!(entry(4, 0).score(604801), 1.0);
+    }
+
+    #[test]
+    fn score_multiple_visits() {
+        assert_eq!(entry(10, 0).score(0), 40.0);
+    }
+
+    #[test]
+    fn score_saturating_sub() {
+        // now < last_visit はアンダーフロー → elapsed=0 → decay=4.0
+        assert_eq!(entry(1, 9999).score(0), 4.0);
+    }
+
+    #[test]
+    fn record_increments_visits() {
+        let mut db = JumpDb::default();
+        let p = PathBuf::from("/test/record");
+        db.record(&p);
+        db.record(&p);
+        let e = db.entries.iter().find(|e| e.path == p).unwrap();
+        assert_eq!(e.visits, 2);
+    }
+
+    #[test]
+    fn record_new_entry() {
+        let mut db = JumpDb::default();
+        let p = PathBuf::from("/test/new");
+        db.record(&p);
+        assert_eq!(db.entries.len(), 1);
+        assert_eq!(db.entries[0].visits, 1);
+    }
+}
