@@ -78,6 +78,7 @@ pub struct App {
     pub path_input_open: bool,
     pub path_input_value: String,
     pub git_info: Option<GitInfo>,
+    pub other_git_info: Option<GitInfo>,
     pub dialog: Option<DialogState>,
     pub filter_open: bool,
     pub filter_value: String,
@@ -118,6 +119,7 @@ impl App {
                 path_input_open: false,
                 path_input_value: String::new(),
                 git_info,
+                other_git_info: None,
                 dialog: None,
                 filter_open: false,
                 filter_value: String::new(),
@@ -137,10 +139,12 @@ impl App {
     }
 
     fn refresh_git(&mut self) {
-        self.git_info = self
-            .panes
-            .get(self.active_pane)
+        self.git_info = self.panes.get(self.active_pane)
             .and_then(|s| get_git_info(&s.current_dir));
+        let active = self.active_pane;
+        self.other_git_info = self.panes.iter()
+            .find(|(p, _)| **p != active)
+            .and_then(|(_, s)| get_git_info(&s.current_dir));
     }
 
     pub fn save_session(&self) {
@@ -820,7 +824,7 @@ impl App {
             let is_active = pane == self.active_pane;
             let dir_str = state.current_dir.to_string_lossy().into_owned();
             let title_bar = pane_grid::TitleBar::new(text(dir_str).size(12)).padding(6);
-            let git = if is_active { self.git_info.as_ref() } else { None };
+            let git = if is_active { self.git_info.as_ref() } else { self.other_git_info.as_ref() };
             let filter = if is_active && self.filter_open { Some(self.filter_value.as_str()) } else { None };
             let cut_paths: &[PathBuf] = match &self.clipboard {
                 Some(ClipboardOp::Cut(paths)) => paths.as_slice(),
@@ -849,7 +853,19 @@ impl App {
             col.push(jump_bar::view(&self.jump_query, &self.jump_results, self.jump_selected));
         }
         if self.filter_open {
-            col.push(filter_bar::view(&self.filter_value));
+            let (hit, total) = self.panes.get(self.active_pane)
+                .map(|s| {
+                    let total = s.entries.len();
+                    let hit = if self.filter_value.is_empty() {
+                        total
+                    } else {
+                        let f = self.filter_value.to_lowercase();
+                        s.entries.iter().filter(|e| e.name.to_lowercase().contains(&f)).count()
+                    };
+                    (hit, total)
+                })
+                .unwrap_or((0, 0));
+            col.push(filter_bar::view(&self.filter_value, hit, total));
         }
         if let Some(dlg) = &self.dialog {
             col.push(dialog::view(dlg));
