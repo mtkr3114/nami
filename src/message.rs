@@ -1,0 +1,107 @@
+use std::path::PathBuf;
+
+use iced::{
+    keyboard::{Key, Modifiers},
+    widget::pane_grid,
+};
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    // キーボードナビゲーション
+    MoveUp,
+    MoveDown,
+    EnterSelected,
+    GoParent,
+    Refresh,
+    TabSwitch,
+
+    // ペイン操作
+    PaneClicked(pane_grid::Pane),
+    PaneResized(pane_grid::ResizeEvent),
+
+    // マウスでファイル選択（ダブルクリック検出込み）
+    FileSelected(pane_grid::Pane, usize),
+
+    // Jumpバー (Ctrl+J)
+    JumpBarOpen,
+    JumpBarClose,
+    JumpQueryChanged(String),
+    JumpResultSelect(usize),
+    JumpConfirm,
+
+    // ドライブメニュー (Ctrl+D)
+    DriveMenuOpen,
+    DriveMenuClose,
+    DriveSelected(PathBuf),
+
+    // サイドバーナビゲーション
+    SidebarNavigate(PathBuf),
+
+    // ファイル操作（F2/F5/F6/F7/F8）
+    FileOpRenameOpen,
+    FileOpRenameChanged(String),
+    FileOpRenameConfirm,
+    FileOpDeleteOpen,
+    FileOpDeleteConfirm,
+    FileOpCopyToOther,
+    FileOpMoveToOther,
+    FileOpNewFolderOpen,
+    FileOpNewFolderChanged(String),
+    FileOpNewFolderConfirm,
+    FileOpDialogClose,
+
+    // パス直接入力 (Ctrl+L)
+    PathInputOpen,
+    PathInputClose,
+    PathInputChanged(String),
+    PathInputConfirm,
+
+    // ファイルフィルタ (/)
+    FilterOpen,
+    FilterChanged(String),
+    FilterClose,
+
+    // ソート (Ctrl+S / Ctrl+Shift+S)
+    SortCycle,
+    SortToggleDir,
+
+    // 隠しファイル表示切り替え (Ctrl+H)
+    ToggleHidden,
+
+    // 履歴ナビゲーション (Alt+←/→)
+    GoBack,
+    GoForward,
+
+    // ゴミ箱送付 (Delete)
+    TrashSelected,
+
+    // ターミナルをここで開く (Ctrl+T)
+    OpenTerminal,
+
+    // 新規ファイル作成 (Shift+F7)
+    FileOpNewFileOpen,
+    FileOpNewFileChanged(String),
+    FileOpNewFileConfirm,
+
+    // 複数選択 (Space / Shift+↑↓ / Ctrl+A)
+    MultiSelectToggle,
+    MultiSelectRangeUp,
+    MultiSelectRangeDown,
+    MultiSelectAll,
+
+    // クリップボード (Ctrl+C/X/V / Ctrl+Shift+C)
+    ClipboardCopy,
+    ClipboardCut,
+    ClipboardPaste,
+    CopyPathText,
+
+    // ウィンドウリサイズ
+    WindowResized(f32, f32),
+
+    // 生キーイベント（subscriptionでstateを渡せないためupdateで振り分け）
+    RawKeyPress(Key, Modifiers),
+
+    // 定期タイマー（将来のwatcher統合用）
+    #[allow(dead_code)]
+    Tick,
+}

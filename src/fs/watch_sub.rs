@@ -1,0 +1,56 @@
+use std::path::PathBuf;
+
+use iced::{stream, Subscription};
+use iced::futures::SinkExt;
+use notify::Watcher;
+
+use crate::message::Message;
+
+/// 指定ディレクトリを監視し、変更があれば Message::Refresh を発行する Subscription。
+/// dirs が変わると ID が変わり Iced が自動的に Subscription を再起動する。
+pub fn watch(dirs: Vec<PathBuf>) -> Subscription<Message> {
+    let id = dirs
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect::<Vec<_>>()
+        .join("|");
+
+    Subscription::run_with_id(
+        id,
+        stream::channel(32, |mut output| async move {
+            let (tx, rx) = std::sync::mpsc::channel::<()>();
+
+            let mut watcher = match notify::recommended_watcher(
+                move |ev: notify::Result<notify::Event>| {
+                    if ev.is_ok() {
+                        let _ = tx.send(());
+                    }
+                },
+            ) {
+                Ok(w) => w,
+                Err(_) => return,
+            };
+
+            for dir in &dirs {
+                let _ = watcher.watch(dir, notify::RecursiveMode::NonRecursive);
+            }
+
+            let mut pending = false;
+            loop {
+                // バッファに溜まったイベントをすべて消費
+                while rx.try_recv().is_ok() {
+                    pending = true;
+                }
+
+                if pending {
+                    let _ = output.send(Message::Refresh).await;
+                    pending = false;
+                    // デバウンス: 500ms 待機してから次のイベントを拾う
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                } else {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+            }
+        }),
+    )
+}
