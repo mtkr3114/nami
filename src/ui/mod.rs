@@ -1,4 +1,5 @@
 pub mod context_menu;
+pub mod title_bar;
 pub mod preview;
 pub mod recent;
 pub mod dialog;

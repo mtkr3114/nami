@@ -105,9 +105,15 @@ impl App {
 
         // daemon モード: メインウィンドウを自分で開く
         let size = Size { width: win_w, height: win_h };
+        let icon = iced::window::icon::from_file_data(
+            include_bytes!("../nami.ico"),
+            None,
+        ).ok();
         let (main_window_id, open_task) = window::open(window::Settings {
             size,
             exit_on_close_request: false,
+            decorations: false,
+            icon,
             ..Default::default()
         });
 

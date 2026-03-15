@@ -21,3 +21,6 @@ pub const SIDEBAR_WIDTH: f32 = 150.0;
 
 /// 右クリックコンテキストメニューの幅（ピクセル）
 pub const CONTEXT_MENU_WIDTH: f32 = 210.0;
+
+/// カスタムタイトルバーの高さ（ピクセル）
+pub const TITLE_BAR_HEIGHT: f32 = 32.0;

@@ -164,4 +164,7 @@ pub enum Message {
     ContextMenuClose,
     MainWindowOpened,  // no-op: 起動時の main window 開放完了
     AppQuit,
+    TitleBarDrag,
+    WindowMinimize,
+    WindowToggleMaximize,
 }

@@ -1046,6 +1046,24 @@ impl App {
                 std::process::exit(0);
             }
 
+            Message::TitleBarDrag => {
+                if let Some(id) = self.main_window {
+                    return window::drag(id);
+                }
+            }
+
+            Message::WindowMinimize => {
+                if let Some(id) = self.main_window {
+                    return window::minimize(id, true);
+                }
+            }
+
+            Message::WindowToggleMaximize => {
+                if let Some(id) = self.main_window {
+                    return window::toggle_maximize(id);
+                }
+            }
+
             // ── 非同期ロード完了（Pf1/Pf2）──
             Message::DirLoaded(pane, dir, entries) => {
                 if let Some(state) = self.panes.get_mut(pane) {

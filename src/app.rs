@@ -12,7 +12,7 @@ use iced::{
 use crate::fs::watch_sub;
 use crate::message::Message;
 use crate::state::{App, ClipboardOp};
-use crate::ui::{context_menu, dialog, drive_menu, file_list, filter_bar, help, jump_bar, path_input, preview, recent, search_bar, sidebar, status_bar};
+use crate::ui::{context_menu, dialog, drive_menu, file_list, filter_bar, help, jump_bar, path_input, preview, recent, search_bar, sidebar, status_bar, title_bar};
 
 fn event_listener(
     ev: Event,
@@ -74,7 +74,7 @@ impl App {
 
         let status = status_bar::view(self);
 
-        let mut col: Vec<Element<Message>> = vec![main_row.into()];
+        let mut col: Vec<Element<Message>> = vec![title_bar::view(), main_row.into()];
         if self.path_input_open {
             col.push(path_input::view(&self.path_input_value));
         }
