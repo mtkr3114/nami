@@ -79,6 +79,10 @@ pub struct App {
     pub inline_rename: Option<(pane_grid::Pane, usize, PathBuf, String)>,
     /// テキストプレビュー: (ファイル名, 内容)
     pub preview: Option<(String, String)>,
+    /// 最近使ったディレクトリ (Ctrl+E)
+    pub recent_open: bool,
+    pub recent_selected: usize,
+    pub recent_entries: Vec<String>,  // RecentOpen 時に一度だけ計算してキャッシュ
 }
 
 impl App {
@@ -141,6 +145,9 @@ impl App {
             context_menu: None,
             inline_rename: None,
             preview: None,
+            recent_open: false,
+            recent_selected: 0,
+            recent_entries: Vec::new(),
         };
         let init_task = Task::batch([
             open_task.map(|_| Message::MainWindowOpened),
@@ -180,6 +187,9 @@ impl App {
         self.search_results.clear();
         self.search_selected = 0;
         self.preview = None;
+        self.recent_open = false;
+        self.recent_selected = 0;
+        self.recent_entries.clear();
     }
 
     pub(crate) fn set_error(&mut self, msg: impl Into<String>) {

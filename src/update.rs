@@ -746,6 +746,33 @@ impl App {
                 self.help_open = false;
             }
 
+            // ── 最近使ったディレクトリ (Ctrl+E) ──
+            Message::RecentOpen => {
+                self.close_overlays();
+                self.recent_entries = self.jump_db.recent(15)
+                    .into_iter()
+                    .map(|e| e.path.to_string_lossy().into_owned())
+                    .collect();
+                self.recent_open = true;
+                self.recent_selected = 0;
+            }
+            Message::RecentClose => {
+                self.recent_open = false;
+                self.recent_selected = 0;
+            }
+            Message::RecentResultSelect(i) => {
+                self.recent_selected = i;
+            }
+            Message::RecentConfirm => {
+                let entries = self.jump_db.recent(15);
+                let path = entries.get(self.recent_selected).map(|e| e.path.clone());
+                self.recent_open = false;
+                self.recent_selected = 0;
+                if let Some(path) = path {
+                    return self.navigate_active(path);
+                }
+            }
+
             // ── テキストプレビュー (P) ──
             Message::FilePreviewOpen => {
                 if let Some(state) = self.panes.get(self.active_pane) {
@@ -997,6 +1024,22 @@ pub(crate) fn on_key(key: Key, modifiers: Modifiers, app: &App) -> Option<Messag
         };
     }
 
+    // 最近使ったディレクトリが開いている場合
+    if app.recent_open {
+        let len = app.recent_entries.len();
+        return match &key {
+            Key::Named(Named::Escape) => Some(Message::RecentClose),
+            Key::Named(Named::Enter) => Some(Message::RecentConfirm),
+            Key::Named(Named::ArrowUp) => Some(Message::RecentResultSelect(
+                app.recent_selected.saturating_sub(1),
+            )),
+            Key::Named(Named::ArrowDown) => Some(Message::RecentResultSelect(
+                (app.recent_selected + 1).min(len.saturating_sub(1)),
+            )),
+            _ => None,
+        };
+    }
+
     // プレビューが開いている場合: Esc / P で閉じる
     if app.preview.is_some() {
         return match &key {
@@ -1082,6 +1125,7 @@ pub(crate) fn on_key(key: Key, modifiers: Modifiers, app: &App) -> Option<Messag
         Key::Character(ref c) if c == "/" => Some(Message::FilterOpen),
         Key::Character(ref c) if c == "?" => Some(Message::HelpOpen),
         Key::Character(ref c) if c == "p" => Some(Message::FilePreviewOpen),
+        Key::Character(ref c) if c == "e" && modifiers.control() => Some(Message::RecentOpen),
         Key::Character(ref c) if c == "s" && modifiers.control() && modifiers.shift() => Some(Message::SortToggleDir),
         Key::Character(ref c) if c == "s" && modifiers.control() => Some(Message::SortCycle),
         Key::Character(ref c) if c == "h" && modifiers.control() => Some(Message::ToggleHidden),

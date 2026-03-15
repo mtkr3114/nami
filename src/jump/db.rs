@@ -93,6 +93,17 @@ impl JumpDb {
         }
     }
 
+    /// 最近訪問したエントリを last_visit 降順で返す
+    pub fn recent(&self, limit: usize) -> Vec<JumpEntry> {
+        let mut entries: Vec<JumpEntry> = self.entries.iter()
+            .filter(|e| e.path.exists())
+            .cloned()
+            .collect();
+        entries.sort_by(|a, b| b.last_visit.cmp(&a.last_visit));
+        entries.truncate(limit);
+        entries
+    }
+
     /// クエリに部分一致するエントリをスコア降順で返す
     pub fn query(&self, query: &str) -> Vec<&JumpEntry> {
         let now = now_secs();

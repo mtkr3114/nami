@@ -102,6 +102,12 @@ pub enum Message {
     FilePreviewOpen,
     FilePreviewClose,
 
+    // 最近使ったディレクトリ (Ctrl+E)
+    RecentOpen,
+    RecentClose,
+    RecentResultSelect(usize),
+    RecentConfirm,
+
     // ブックマーク (Ctrl+B)
     BookmarkToggle,
     BookmarkRemove(PathBuf),

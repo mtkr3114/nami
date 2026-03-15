@@ -1,5 +1,6 @@
 pub mod context_menu;
 pub mod preview;
+pub mod recent;
 pub mod dialog;
 pub mod drive_menu;
 pub mod help;
