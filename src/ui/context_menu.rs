@@ -8,12 +8,16 @@ use crate::state::App;
 
 /// ポップアップウィンドウ全体として描画するコンテキストメニュー
 pub fn view_popup(app: &App) -> Element<'_, Message> {
-    let (_, file_idx) = match app.context_menu {
+    let (pane, file_idx) = match app.context_menu {
         Some(v) => v,
         None => return Space::new(Length::Fill, Length::Fill).into(),
     };
     let has_file = file_idx.is_some();
     let has_clipboard = app.clipboard.is_some();
+    let is_zip = file_idx
+        .and_then(|i| app.panes.get(pane)?.entries.get(i))
+        .map(|e| e.name.to_lowercase().ends_with(".zip"))
+        .unwrap_or(false);
 
     let mut items: Vec<Element<Message>> = vec![];
 
@@ -31,6 +35,11 @@ pub fn view_popup(app: &App) -> Element<'_, Message> {
         items.push(menu_item("完全削除 (F8)", Message::FileOpDeleteOpen));
         items.push(separator());
         items.push(menu_item("プロパティ (Alt+Enter)", Message::FilePropertiesOpen));
+        items.push(separator());
+        items.push(menu_item("zip圧縮", Message::ZipCompress));
+        if is_zip {
+            items.push(menu_item("zip解凍", Message::ZipExtract));
+        }
     } else {
         // 背景右クリック
         items.push(menu_item("新規フォルダ (F7)", Message::FileOpNewFolderOpen));

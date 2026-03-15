@@ -850,6 +850,100 @@ impl App {
                 }
             }
 
+            // ── zip 圧縮・解凍（F10）──
+            Message::ZipCompress => {
+                let Some(state) = self.panes.get(self.active_pane) else { return Task::none(); };
+                let dst_dir = state.current_dir.clone();
+                let paths = state.effective_paths();
+                if paths.is_empty() { return Task::none(); }
+                let zip_name = if paths.len() == 1 {
+                    format!("{}.zip", paths[0].file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "archive".into()))
+                } else {
+                    "archive.zip".to_string()
+                };
+                let dst = dst_dir.join(&zip_name);
+                let path_list = paths.iter()
+                    .map(|p| format!("'{}'", p.to_string_lossy().replace('\'', "''")))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                let script = format!(
+                    "Compress-Archive -LiteralPath {} -DestinationPath '{}' -Force",
+                    path_list,
+                    dst.to_string_lossy().replace('\'', "''")
+                );
+                self.progress_label = Some(format!("zip圧縮中: {}", zip_name));
+                return Task::perform(
+                    async move {
+                        let (tx, rx) = oneshot::channel::<Option<String>>();
+                        std::thread::spawn(move || {
+                            let out = std::process::Command::new("powershell")
+                                .args(["-NoProfile", "-Command", &script])
+                                .output();
+                            let err = match out {
+                                Ok(o) if o.status.success() => None,
+                                Ok(o) => Some(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+                                Err(e) => Some(e.to_string()),
+                            };
+                            let _ = tx.send(err);
+                        });
+                        rx.await.ok().flatten()
+                    },
+                    Message::ZipDone,
+                );
+            }
+            Message::ZipExtract => {
+                let Some(state) = self.panes.get(self.active_pane) else { return Task::none(); };
+                let entry = state.entries.get(state.selected).cloned();
+                let Some(entry) = entry else { return Task::none(); };
+                let base_name = entry.path.file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "extracted".into());
+                let parent = entry.path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+                // 連番で空きフォルダ名を探す
+                let dst = {
+                    let candidate = parent.join(&base_name);
+                    if !candidate.exists() {
+                        candidate
+                    } else {
+                        (1..).map(|n| parent.join(format!("{}_{}", base_name, n)))
+                            .find(|p| !p.exists())
+                            .unwrap()
+                    }
+                };
+                let dst_name = dst.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(base_name);
+                let src = entry.path.clone();
+                let script = format!(
+                    "Expand-Archive -LiteralPath '{}' -DestinationPath '{}'",
+                    src.to_string_lossy().replace('\'', "''"),
+                    dst.to_string_lossy().replace('\'', "''")
+                );
+                self.progress_label = Some(format!("zip解凍中: {}", dst_name));
+                return Task::perform(
+                    async move {
+                        let (tx, rx) = oneshot::channel::<Option<String>>();
+                        std::thread::spawn(move || {
+                            let out = std::process::Command::new("powershell")
+                                .args(["-NoProfile", "-Command", &script])
+                                .output();
+                            let err = match out {
+                                Ok(o) if o.status.success() => None,
+                                Ok(o) => Some(String::from_utf8_lossy(&o.stderr).trim().to_string()),
+                                Err(e) => Some(e.to_string()),
+                            };
+                            let _ = tx.send(err);
+                        });
+                        rx.await.ok().flatten()
+                    },
+                    Message::ZipDone,
+                );
+            }
+            Message::ZipDone(err) => {
+                self.progress_label = None;
+                if let Some(e) = err { self.set_error(e); } else { self.clear_error(); }
+                self.refresh_sync();
+                return self.load_git_task();
+            }
+
             // ── コピー・移動 非同期完了（Pf3）──
             Message::CopyMoveDone(err) => {
                 self.progress_label = None;
@@ -889,20 +983,25 @@ impl App {
                 }
             }
             Message::ContextMenuGotPosition(screen_pos) => {
-                let Some((_, file_idx)) = self.context_menu else {
+                let Some((ctx_pane, file_idx)) = self.context_menu else {
                     return Task::none();
                 };
                 let has_file = file_idx.is_some();
                 let has_clipboard = self.clipboard.is_some();
+                let is_zip = file_idx
+                    .and_then(|i| self.panes.get(ctx_pane)?.entries.get(i))
+                    .map(|e| e.name.to_lowercase().ends_with(".zip"))
+                    .unwrap_or(false);
 
                 // メニュー高さ: padding_top(5) + font_size(13) + padding_bottom(5) = 23px/item
                 // separator: 1px、コンテナ上下padding: 4×2 = 8px
                 let item_count: f32 = if has_file {
-                    if has_clipboard { 9.0 } else { 8.0 }
+                    let base = if has_clipboard { 9.0 } else { 8.0 };
+                    base + 1.0 + if is_zip { 1.0 } else { 0.0 }
                 } else {
                     if has_clipboard { 3.0 } else { 2.0 }
                 };
-                let sep_count: f32 = if has_file { 3.0 } else { if has_clipboard { 1.0 } else { 0.0 } };
+                let sep_count: f32 = if has_file { 4.0 } else { if has_clipboard { 1.0 } else { 0.0 } };
                 let menu_h = item_count * 24.0 + sep_count * 1.0 + 8.0;
                 let menu_w = 210.0_f32;
 

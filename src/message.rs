@@ -102,6 +102,11 @@ pub enum Message {
     FilePreviewOpen,
     FilePreviewClose,
 
+    // zip 圧縮・解凍 (F10)
+    ZipCompress,
+    ZipExtract,
+    ZipDone(Option<String>),
+
     // 最近使ったディレクトリ (Ctrl+E)
     RecentOpen,
     RecentClose,
