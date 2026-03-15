@@ -5,6 +5,7 @@ use iced::{stream, Subscription};
 use iced::futures::SinkExt;
 use notify::Watcher;
 
+use crate::config;
 use crate::message::Message;
 
 /// 指定ディレクトリを監視し、変更があれば Message::Refresh を発行する Subscription。
@@ -46,10 +47,10 @@ pub fn watch(dirs: Vec<PathBuf>) -> Subscription<Message> {
                 if pending {
                     let _ = output.send(Message::Refresh).await;
                     pending = false;
-                    // デバウンス: 500ms 待機してから次のイベントを拾う
+                    // デバウンス: 待機してから次のイベントを拾う
                     let (tx, rx) = oneshot::channel::<()>();
                     std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(500));
+                        std::thread::sleep(std::time::Duration::from_millis(config::WATCH_DEBOUNCE_MS));
                         let _ = tx.send(());
                     });
                     let _ = rx.await;

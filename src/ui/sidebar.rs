@@ -5,6 +5,7 @@ use iced::{
     Background, Color, Element, Length,
 };
 
+use crate::config;
 use crate::message::Message;
 
 struct SidebarItem {
@@ -131,7 +132,7 @@ pub fn view<'a>(active_dir: Option<&'a Path>, bookmarks: &'a [PathBuf]) -> Eleme
         .height(Length::Fill);
 
     container(content)
-        .width(150)
+        .width(config::SIDEBAR_WIDTH)
         .height(Length::Fill)
         .style(|_theme| container::Style {
             background: Some(Background::Color(Color::from_rgb(0.07, 0.07, 0.12))),

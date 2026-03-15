@@ -5,9 +5,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
+use crate::config;
+
 const APP_NAME: &str = "nami";
 const JUMP_FILE: &str = "jump.json";
-const MAX_ENTRIES: usize = 1000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JumpEntry {
@@ -84,12 +85,12 @@ impl JumpDb {
         }
 
         // 上限を超えたら低スコアのエントリを削除
-        if self.entries.len() > MAX_ENTRIES {
+        if self.entries.len() > config::JUMP_MAX_ENTRIES {
             let now = now;
             self.entries.sort_by(|a, b| {
                 b.score(now).partial_cmp(&a.score(now)).unwrap_or(std::cmp::Ordering::Equal)
             });
-            self.entries.truncate(MAX_ENTRIES);
+            self.entries.truncate(config::JUMP_MAX_ENTRIES);
         }
     }
 
@@ -125,7 +126,7 @@ impl JumpDb {
             b.score(now).partial_cmp(&a.score(now)).unwrap_or(std::cmp::Ordering::Equal)
         });
 
-        matched.truncate(10);
+        matched.truncate(config::JUMP_QUERY_LIMIT);
         matched
     }
 }

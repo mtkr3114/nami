@@ -11,12 +11,11 @@ use iced::{
 
 use futures::channel::oneshot;
 
+use crate::config;
 use crate::fs::{entry::read_dir, ops};
 use crate::git::status::get_git_info;
 use crate::message::Message;
 use crate::state::{App, ClipboardOp, CopyMoveMode, DialogState};
-
-const DOUBLE_CLICK_MS: u64 = 400;
 
 impl App {
     /// 非同期で両ペインの git 情報を取得する Task を返す（Pf2）
@@ -220,7 +219,7 @@ impl App {
                     .map(|(lp, li, lt)| {
                         lp == pane
                             && li == index
-                            && now.duration_since(lt) < Duration::from_millis(DOUBLE_CLICK_MS)
+                            && now.duration_since(lt) < Duration::from_millis(config::DOUBLE_CLICK_MS as u64)
                     })
                     .unwrap_or(false);
 
@@ -749,7 +748,7 @@ impl App {
             // ── 最近使ったディレクトリ (Ctrl+E) ──
             Message::RecentOpen => {
                 self.close_overlays();
-                self.recent_entries = self.jump_db.recent(15)
+                self.recent_entries = self.jump_db.recent(config::RECENT_LIMIT)
                     .into_iter()
                     .map(|e| e.path.to_string_lossy().into_owned())
                     .collect();
@@ -764,7 +763,7 @@ impl App {
                 self.recent_selected = i;
             }
             Message::RecentConfirm => {
-                let entries = self.jump_db.recent(15);
+                let entries = self.jump_db.recent(config::RECENT_LIMIT);
                 let path = entries.get(self.recent_selected).map(|e| e.path.clone());
                 self.recent_open = false;
                 self.recent_selected = 0;
@@ -782,7 +781,7 @@ impl App {
                             let name = entry.name.clone();
                             match std::fs::read(&path) {
                                 Ok(bytes) => {
-                                    let truncated = &bytes[..bytes.len().min(4096)];
+                                    let truncated = &bytes[..bytes.len().min(config::PREVIEW_MAX_BYTES)];
                                     let content = String::from_utf8_lossy(truncated).into_owned();
                                     self.close_overlays();
                                     self.preview = Some((name, content));
@@ -1003,7 +1002,7 @@ impl App {
                 };
                 let sep_count: f32 = if has_file { 4.0 } else { if has_clipboard { 1.0 } else { 0.0 } };
                 let menu_h = item_count * 24.0 + sep_count * 1.0 + 8.0;
-                let menu_w = 210.0_f32;
+                let menu_w = config::CONTEXT_MENU_WIDTH;
 
                 // ウィンドウ端を考慮して位置を調整
                 let (win_w, win_h) = self.window_size;
