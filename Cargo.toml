@@ -8,6 +8,9 @@ license = "MIT"
 name = "nami"
 path = "src/main.rs"
 
+[build-dependencies]
+winres = "0.1"
+
 [dependencies]
 iced = { version = "0.13", features = ["advanced"] }
 serde = { version = "1", features = ["derive"] }
