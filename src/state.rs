@@ -83,6 +83,8 @@ pub struct App {
     pub recent_open: bool,
     pub recent_selected: usize,
     pub recent_entries: Vec<String>,  // RecentOpen 時に一度だけ計算してキャッシュ
+    /// シングル/デュアルペイン切り替え
+    pub single_pane: bool,
 }
 
 impl App {
@@ -154,6 +156,7 @@ impl App {
             recent_open: false,
             recent_selected: 0,
             recent_entries: Vec::new(),
+            single_pane: false,
         };
         let init_task = Task::batch([
             open_task.map(|_| Message::MainWindowOpened),

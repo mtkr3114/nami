@@ -167,4 +167,5 @@ pub enum Message {
     TitleBarDrag,
     WindowMinimize,
     WindowToggleMaximize,
+    ToggleSinglePane,
 }

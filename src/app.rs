@@ -4,8 +4,8 @@ use iced::{
     event,
     keyboard::{Event as KeyEvent},
     mouse::Event as MouseEvent,
-    widget::{column, pane_grid, row, text},
-    Element, Event, Subscription,
+    widget::{column, container, pane_grid, row, text},
+    Color, Element, Event, Length, Subscription,
     window,
 };
 
@@ -49,28 +49,59 @@ impl App {
     }
 
     fn view_main(&self) -> Element<'_, Message> {
-        let grid = pane_grid(&self.panes, |pane, state, _maximized| {
-            let is_active = pane == self.active_pane;
-            let dir_str = state.current_dir.to_string_lossy().into_owned();
-            let title_bar = pane_grid::TitleBar::new(text(dir_str).size(12)).padding(6);
-            let git = if is_active { self.git_info.as_ref() } else { self.other_git_info.as_ref() };
-            let filter = if is_active && self.filter_open { Some(self.filter_value.as_str()) } else { None };
-            let cut_paths: &[PathBuf] = match &self.clipboard {
-                Some(ClipboardOp::Cut(paths)) => paths.as_slice(),
-                _ => &[],
-            };
-            let inline_rename = self.inline_rename.as_ref()
-                .filter(|(p, _, _, _)| *p == pane)
-                .map(|(_, idx, _, val)| (*idx, val.as_str()));
-            pane_grid::Content::new(file_list::view(state, is_active, pane, git, filter, cut_paths, inline_rename))
-                .title_bar(title_bar)
-        })
-        .on_click(Message::PaneClicked)
-        .on_resize(10, Message::PaneResized);
-
         let active_dir_path = self.panes.get(self.active_pane).map(|s| s.current_dir.as_path());
         let side = sidebar::view(active_dir_path, &self.bookmarks.entries);
-        let main_row = row![side, grid].height(iced::Length::Fill);
+
+        let main_row = if self.single_pane {
+            // シングルペイン: アクティブペインのみ表示
+            let pane = self.active_pane;
+            if let Some(state) = self.panes.get(pane) {
+                let dir_str = state.current_dir.to_string_lossy().into_owned();
+                let filter = if self.filter_open { Some(self.filter_value.as_str()) } else { None };
+                let cut_paths: &[PathBuf] = match &self.clipboard {
+                    Some(ClipboardOp::Cut(paths)) => paths.as_slice(),
+                    _ => &[],
+                };
+                let inline_rename = self.inline_rename.as_ref()
+                    .filter(|(p, _, _, _)| *p == pane)
+                    .map(|(_, idx, _, val)| (*idx, val.as_str()));
+                let pane_title = container(text(dir_str).size(12).color(Color::WHITE))
+                    .padding([4, 8])
+                    .width(Length::Fill)
+                    .style(|_| container::Style {
+                        background: Some(iced::Background::Color(Color::from_rgb(0.15, 0.15, 0.15))),
+                        ..Default::default()
+                    });
+                let content = column![
+                    pane_title,
+                    file_list::view(state, true, pane, self.git_info.as_ref(), filter, cut_paths, inline_rename),
+                ].height(Length::Fill);
+                row![side, content].height(Length::Fill)
+            } else {
+                row![side].height(Length::Fill)
+            }
+        } else {
+            // デュアルペイン
+            let grid = pane_grid(&self.panes, |pane, state, _maximized| {
+                let is_active = pane == self.active_pane;
+                let dir_str = state.current_dir.to_string_lossy().into_owned();
+                let title_bar = pane_grid::TitleBar::new(text(dir_str).size(12)).padding(6);
+                let git = if is_active { self.git_info.as_ref() } else { self.other_git_info.as_ref() };
+                let filter = if is_active && self.filter_open { Some(self.filter_value.as_str()) } else { None };
+                let cut_paths: &[PathBuf] = match &self.clipboard {
+                    Some(ClipboardOp::Cut(paths)) => paths.as_slice(),
+                    _ => &[],
+                };
+                let inline_rename = self.inline_rename.as_ref()
+                    .filter(|(p, _, _, _)| *p == pane)
+                    .map(|(_, idx, _, val)| (*idx, val.as_str()));
+                pane_grid::Content::new(file_list::view(state, is_active, pane, git, filter, cut_paths, inline_rename))
+                    .title_bar(title_bar)
+            })
+            .on_click(Message::PaneClicked)
+            .on_resize(10, Message::PaneResized);
+            row![side, grid].height(Length::Fill)
+        };
 
         let status = status_bar::view(self);
 

@@ -1046,6 +1046,10 @@ impl App {
                 std::process::exit(0);
             }
 
+            Message::ToggleSinglePane => {
+                self.single_pane = !self.single_pane;
+            }
+
             Message::TitleBarDrag => {
                 if let Some(id) = self.main_window {
                     return window::drag(id);
@@ -1233,6 +1237,7 @@ pub(crate) fn on_key(key: Key, modifiers: Modifiers, app: &App) -> Option<Messag
         Key::Named(Named::F7) if modifiers.shift() => Some(Message::FileOpNewFileOpen),
         Key::Named(Named::F7) => Some(Message::FileOpNewFolderOpen),
         Key::Named(Named::F8) => Some(Message::FileOpDeleteOpen),
+        Key::Named(Named::F12) => Some(Message::ToggleSinglePane),
         Key::Character(ref c) if c == "r" && modifiers.control() => Some(Message::Refresh),
         Key::Character(ref c) if c == "f" && modifiers.control() => Some(Message::SearchOpen),
         Key::Character(ref c) if c == "j" && modifiers.control() => Some(Message::JumpBarOpen),
