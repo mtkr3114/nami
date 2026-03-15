@@ -69,7 +69,7 @@ impl App {
         .on_resize(10, Message::PaneResized);
 
         let active_dir_path = self.panes.get(self.active_pane).map(|s| s.current_dir.as_path());
-        let side = sidebar::view(active_dir_path);
+        let side = sidebar::view(active_dir_path, &self.bookmarks.entries);
         let main_row = row![side, grid].height(iced::Length::Fill);
 
         let status = status_bar::view(self);

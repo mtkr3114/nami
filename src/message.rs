@@ -98,6 +98,10 @@ pub enum Message {
     // ターミナルをここで開く (Ctrl+T)
     OpenTerminal,
 
+    // ブックマーク (Ctrl+B)
+    BookmarkToggle,
+    BookmarkRemove(PathBuf),
+
     // 新規ファイル作成 (Shift+F7)
     FileOpNewFileOpen,
     FileOpNewFileChanged(String),

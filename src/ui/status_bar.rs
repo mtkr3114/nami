@@ -7,6 +7,21 @@ use crate::state::App;
 use crate::message::Message;
 use crate::ui::pane::SortKey;
 
+fn format_size(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = 1024 * KB;
+    const GB: u64 = 1024 * MB;
+    if bytes >= GB {
+        format!("{:.1} GB", bytes as f64 / GB as f64)
+    } else if bytes >= MB {
+        format!("{:.1} MB", bytes as f64 / MB as f64)
+    } else if bytes >= KB {
+        format!("{:.1} KB", bytes as f64 / KB as f64)
+    } else {
+        format!("{} B", bytes)
+    }
+}
+
 pub fn view(app: &App) -> Element<'_, Message> {
     let active_dir = app
         .panes
@@ -14,11 +29,22 @@ pub fn view(app: &App) -> Element<'_, Message> {
         .map(|s| s.current_dir.to_string_lossy().into_owned())
         .unwrap_or_default();
 
-    let (item_count, sort_key, sort_asc, show_hidden) = app
+    let (item_count, sort_key, sort_asc, show_hidden, selection_str) = app
         .panes
         .get(app.active_pane)
-        .map(|s| (s.entries.len(), s.sort_key, s.sort_asc, s.show_hidden))
-        .unwrap_or((0, SortKey::Name, true, false));
+        .map(|s| {
+            let sel = if !s.selected_indices.is_empty() {
+                let total_bytes: u64 = s.selected_indices.iter()
+                    .filter_map(|&i| s.entries.get(i))
+                    .map(|e| e.size)
+                    .sum();
+                format!("  [{}件選択 / {}]", s.selected_indices.len(), format_size(total_bytes))
+            } else {
+                String::new()
+            };
+            (s.entries.len(), s.sort_key, s.sort_asc, s.show_hidden, sel)
+        })
+        .unwrap_or((0, SortKey::Name, true, false, String::new()));
 
     let branch_str = app
         .git_info
@@ -31,7 +57,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
 
     let hidden_str = if show_hidden { "  [隠:表示]" } else { "" };
     let hint = "↑↓:移動  Enter:開く  BS:親へ  Tab:切替  F2:名前変更  F5:コピー  F6:移動  F7:新規フォルダ  F8:削除  Ctrl+J:Jump  Ctrl+S:ソート  Ctrl+H:隠しファイル";
-    let info = format!("{}{}{}{}  [{} items]  {}", active_dir, branch_str, sort_str, hidden_str, item_count, hint);
+    let info = format!("{}{}{}{}{}  [{} items]  {}", active_dir, branch_str, sort_str, hidden_str, selection_str, item_count, hint);
 
     let mut rows: Vec<Element<Message>> = Vec::new();
 

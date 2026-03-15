@@ -1,4 +1,5 @@
 mod app;
+mod bookmark;
 mod fs;
 mod git;
 mod jump;

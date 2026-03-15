@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use iced::{
-    widget::{button, column, container, scrollable, text},
+    widget::{button, column, container, row, scrollable, text},
     Background, Color, Element, Length,
 };
 
@@ -42,7 +42,7 @@ fn drive_items() -> Vec<SidebarItem> {
         .collect()
 }
 
-pub fn view(active_dir: Option<&Path>) -> Element<'_, Message> {
+pub fn view<'a>(active_dir: Option<&'a Path>, bookmarks: &'a [PathBuf]) -> Element<'a, Message> {
     let section_label = |s: &'static str| -> Element<'_, Message> {
         container(text(s).size(10).color(Color::from_rgb(0.45, 0.45, 0.55)))
             .padding(iced::Padding { top: 6.0, right: 8.0, bottom: 2.0, left: 8.0 })
@@ -82,6 +82,44 @@ pub fn view(active_dir: Option<&Path>) -> Element<'_, Message> {
     let mut items: Vec<Element<Message>> = vec![section_label("よく使う場所")];
     for item in sidebar_items() {
         items.push(make_btn(item));
+    }
+
+    if !bookmarks.is_empty() {
+        items.push(section_label("ブックマーク"));
+        for path in bookmarks {
+            let label = path.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.to_string_lossy().into_owned());
+            let is_active = active_dir.map(|a| a == path.as_path()).unwrap_or(false);
+            let bg = if is_active { Color::from_rgb(0.15, 0.25, 0.5) } else { Color::TRANSPARENT };
+            let text_color = if is_active { Color::from_rgb(0.85, 0.92, 1.0) } else { Color::from_rgb(0.75, 0.75, 0.85) };
+            let nav_path = path.clone();
+            let rm_path = path.clone();
+            let nav_btn = button(text(format!("◆ {}", label)).size(13).color(text_color))
+                .on_press(Message::SidebarNavigate(nav_path))
+                .width(Length::Fill)
+                .padding([4, 6])
+                .style(move |_t, _s| iced::widget::button::Style {
+                    background: Some(Background::Color(bg)),
+                    border: iced::Border::default(),
+                    ..Default::default()
+                });
+            let rm_btn = button(text("×").size(12).color(Color::from_rgb(0.5, 0.5, 0.6)))
+                .on_press(Message::BookmarkRemove(rm_path))
+                .padding([4, 4])
+                .style(|_t, status| iced::widget::button::Style {
+                    background: Some(Background::Color(
+                        if matches!(status, iced::widget::button::Status::Hovered) {
+                            Color::from_rgb(0.35, 0.12, 0.12)
+                        } else {
+                            Color::TRANSPARENT
+                        }
+                    )),
+                    border: iced::Border::default(),
+                    ..Default::default()
+                });
+            items.push(row![nav_btn, rm_btn].into());
+        }
     }
 
     items.push(section_label("ドライブ"));

@@ -5,6 +5,7 @@ use std::{
 
 use iced::{widget::pane_grid, window, Point, Size, Task};
 
+use crate::bookmark::BookmarkDb;
 use crate::fs::ops::SearchResult;
 use crate::git::status::GitInfo;
 use crate::jump::db::{JumpDb, JumpEntry};
@@ -62,6 +63,7 @@ pub struct App {
     pub search_query: String,
     pub search_results: Vec<SearchResult>,
     pub search_selected: usize,
+    pub bookmarks: BookmarkDb,
     pub clipboard: Option<ClipboardOp>,
     pub window_size: (f32, f32),
     pub last_error: Option<String>,
@@ -92,6 +94,7 @@ impl App {
             .map(|(p, _)| p);
 
         let jump_db = JumpDb::load();
+        let bookmarks = BookmarkDb::load();
         let available_drives = drive_menu::list_drives();
 
         // daemon モード: メインウィンドウを自分で開く
@@ -111,6 +114,7 @@ impl App {
             jump_results: vec![],
             jump_selected: 0,
             jump_db,
+            bookmarks,
             drive_open: false,
             available_drives,
             path_input_open: false,

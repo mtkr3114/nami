@@ -658,6 +658,18 @@ impl App {
                 }
             }
 
+            // ── ブックマーク ──
+            Message::BookmarkToggle => {
+                if let Some(dir) = self.panes.get(self.active_pane).map(|s| s.current_dir.clone()) {
+                    self.bookmarks.toggle(&dir);
+                    self.bookmarks.save();
+                }
+            }
+            Message::BookmarkRemove(path) => {
+                self.bookmarks.entries.retain(|p| p != &path);
+                self.bookmarks.save();
+            }
+
             // ── ターミナルをここで開く ──
             Message::OpenTerminal => {
                 let dir = self.panes.get(self.active_pane)
@@ -1049,6 +1061,7 @@ pub(crate) fn on_key(key: Key, modifiers: Modifiers, app: &App) -> Option<Messag
         Key::Character(ref c) if c == "x" && modifiers.control() => Some(Message::ClipboardCut),
         Key::Character(ref c) if c == "v" && modifiers.control() => Some(Message::ClipboardPaste),
         Key::Character(ref c) if c == "t" && modifiers.control() => Some(Message::OpenTerminal),
+        Key::Character(ref c) if c == "b" && modifiers.control() => Some(Message::BookmarkToggle),
         _ => None,
     }
 }
