@@ -11,14 +11,10 @@ mod update;
 use state::App;
 
 fn main() -> iced::Result {
-    let size = App::initial_window_size();
-    iced::application("nami", App::update, App::view)
+    // daemon モード: メインウィンドウは App::new() 内で window::open により開く
+    iced::daemon("nami", App::update, App::view)
         .subscription(App::subscription)
-        .theme(|_| iced::Theme::Dark)
+        .theme(|_state, _window| iced::Theme::Dark)
         .default_font(iced::Font::with_name("Yu Gothic UI"))
-        .window(iced::window::Settings {
-            size,
-            ..Default::default()
-        })
         .run_with(App::new)
 }

@@ -3,33 +3,52 @@ use std::path::PathBuf;
 use iced::{
     event,
     keyboard::{Event as KeyEvent},
+    mouse::Event as MouseEvent,
     widget::{column, pane_grid, row, text},
     Element, Event, Subscription,
+    window,
 };
 
 use crate::fs::watch_sub;
 use crate::message::Message;
 use crate::state::{App, ClipboardOp};
-use crate::ui::{dialog, drive_menu, file_list, filter_bar, help, jump_bar, path_input, search_bar, sidebar, status_bar};
+use crate::ui::{context_menu, dialog, drive_menu, file_list, filter_bar, help, jump_bar, path_input, search_bar, sidebar, status_bar};
 
 fn event_listener(
     ev: Event,
     _status: event::Status,
-    _window: iced::window::Id,
+    win: window::Id,
 ) -> Option<Message> {
     match ev {
         Event::Keyboard(KeyEvent::KeyPressed { key, modifiers, .. }) => {
             Some(Message::RawKeyPress(key, modifiers))
         }
         Event::Window(iced::window::Event::Resized(size)) => {
-            Some(Message::WindowResized(size.width, size.height))
+            Some(Message::WindowResized(win, size.width, size.height))
+        }
+        Event::Mouse(MouseEvent::CursorMoved { position }) => {
+            Some(Message::CursorMoved(win, position.x, position.y))
+        }
+        Event::Mouse(MouseEvent::ButtonPressed(_)) => {
+            Some(Message::MousePressed(win))
+        }
+        Event::Window(iced::window::Event::CloseRequested) => {
+            Some(Message::AppQuit)
         }
         _ => None,
     }
 }
 
 impl App {
-    pub fn view(&self) -> Element<'_, Message> {
+    /// daemon モード: window::Id を受け取り、ポップアップかメインかで描画を分岐
+    pub fn view(&self, window: window::Id) -> Element<'_, Message> {
+        if Some(window) == self.context_menu_window {
+            return context_menu::view_popup(self);
+        }
+        self.view_main()
+    }
+
+    fn view_main(&self) -> Element<'_, Message> {
         let grid = pane_grid(&self.panes, |pane, state, _maximized| {
             let is_active = pane == self.active_pane;
             let dir_str = state.current_dir.to_string_lossy().into_owned();
@@ -40,7 +59,10 @@ impl App {
                 Some(ClipboardOp::Cut(paths)) => paths.as_slice(),
                 _ => &[],
             };
-            pane_grid::Content::new(file_list::view(state, is_active, pane, git, filter, cut_paths))
+            let inline_rename = self.inline_rename.as_ref()
+                .filter(|(p, _, _, _)| *p == pane)
+                .map(|(_, idx, _, val)| (*idx, val.as_str()));
+            pane_grid::Content::new(file_list::view(state, is_active, pane, git, filter, cut_paths, inline_rename))
                 .title_bar(title_bar)
         })
         .on_click(Message::PaneClicked)

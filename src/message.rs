@@ -116,7 +116,7 @@ pub enum Message {
     CopyPathText,
 
     // ウィンドウリサイズ
-    WindowResized(f32, f32),
+    WindowResized(iced::window::Id, f32, f32),
 
     // 生キーイベント（subscriptionでstateを渡せないためupdateで振り分け）
     RawKeyPress(Key, Modifiers),
@@ -135,4 +135,14 @@ pub enum Message {
 
     // コピー・移動の非同期完了（Pf3）
     CopyMoveDone(Option<String>),
+
+    // 右クリックコンテキストメニュー（S4: マルチウィンドウポップアップ）
+    CursorMoved(iced::window::Id, f32, f32),
+    MousePressed(iced::window::Id),
+    ContextMenuOpen(pane_grid::Pane, Option<usize>),
+    ContextMenuGotPosition(Option<iced::Point>),  // window::get_position の結果
+    ContextMenuWindowOpened,                       // no-op: window::open Task の完了
+    ContextMenuClose,
+    MainWindowOpened,  // no-op: 起動時の main window 開放完了
+    AppQuit,
 }

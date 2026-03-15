@@ -1,9 +1,9 @@
 use std::{
     path::PathBuf,
-    time::{Instant, SystemTime},
+    time::Instant,
 };
 
-use iced::{widget::pane_grid, Task};
+use iced::{widget::pane_grid, window, Point, Size, Task};
 
 use crate::fs::ops::SearchResult;
 use crate::git::status::GitInfo;
@@ -28,7 +28,6 @@ pub enum CopyMoveMode {
 
 #[derive(Debug, Clone)]
 pub enum DialogState {
-    Rename { original: PathBuf, value: String },
     Delete { targets: Vec<PathBuf> },
     NewFolder { value: String },
     NewFile { value: String },
@@ -37,13 +36,6 @@ pub enum DialogState {
         dst_dir: PathBuf,
         conflict_names: Vec<String>,
         mode: CopyMoveMode,
-    },
-    Properties {
-        name: String,
-        path: PathBuf,
-        is_dir: bool,
-        size: u64,
-        modified: Option<SystemTime>,
     },
 }
 
@@ -74,6 +66,15 @@ pub struct App {
     pub window_size: (f32, f32),
     pub last_error: Option<String>,
     pub progress_label: Option<String>,
+    pub cursor_pos: Point,
+    /// メインウィンドウの ID（daemon 起動時に window::open で取得）
+    pub main_window: Option<window::Id>,
+    /// 右クリックコンテキストメニューポップアップウィンドウの ID
+    pub context_menu_window: Option<window::Id>,
+    /// 右クリックメニュー: (ペイン, ファイルindex)
+    pub context_menu: Option<(pane_grid::Pane, Option<usize>)>,
+    /// インラインリネーム: (ペイン, エントリindex, 元のパス, 現在の入力値)
+    pub inline_rename: Option<(pane_grid::Pane, usize, PathBuf, String)>,
 }
 
 impl App {
@@ -81,7 +82,8 @@ impl App {
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("C:\\"));
         let saved = session::load();
         let (left_dir, right_dir, win_w, win_h) = saved
-            .map(|s| (s.left_dir, s.right_dir, s.window_width, s.window_height))
+            .as_ref()
+            .map(|s| (s.left_dir.clone(), s.right_dir.clone(), s.window_width, s.window_height))
             .unwrap_or_else(|| (home.clone(), home, 1280.0, 800.0));
 
         let (mut panes, left_pane) = pane_grid::State::new(PaneState::new(left_dir));
@@ -91,6 +93,14 @@ impl App {
 
         let jump_db = JumpDb::load();
         let available_drives = drive_menu::list_drives();
+
+        // daemon モード: メインウィンドウを自分で開く
+        let size = Size { width: win_w, height: win_h };
+        let (main_window_id, open_task) = window::open(window::Settings {
+            size,
+            exit_on_close_request: false,
+            ..Default::default()
+        });
 
         let app = Self {
             panes,
@@ -119,16 +129,17 @@ impl App {
             window_size: (win_w, win_h),
             last_error: None,
             progress_label: None,
+            cursor_pos: Point::ORIGIN,
+            main_window: Some(main_window_id),
+            context_menu_window: None,
+            context_menu: None,
+            inline_rename: None,
         };
-        let init_task = app.load_git_task();
+        let init_task = Task::batch([
+            open_task.map(|_| Message::MainWindowOpened),
+            app.load_git_task(),
+        ]);
         (app, init_task)
-    }
-
-    /// 起動時のウィンドウサイズをセッションから取得（main.rs で使用）
-    pub fn initial_window_size() -> iced::Size {
-        session::load()
-            .map(|s| iced::Size { width: s.window_width, height: s.window_height })
-            .unwrap_or(iced::Size { width: 1280.0, height: 800.0 })
     }
 
     pub fn save_session(&self) {
@@ -145,6 +156,8 @@ impl App {
     }
 
     pub(crate) fn close_overlays(&mut self) {
+        self.context_menu = None;
+        self.inline_rename = None;
         self.jump_open = false;
         self.jump_query.clear();
         self.jump_results.clear();

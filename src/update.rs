@@ -6,7 +6,7 @@ use std::{
 use iced::{
     keyboard::{key::Named, Key, Modifiers},
     widget::{pane_grid, scrollable, text_input},
-    Task,
+    window, Point, Size, Task,
 };
 
 use futures::channel::oneshot;
@@ -144,13 +144,11 @@ impl App {
             .map(|(_, s)| s.current_dir.clone())
     }
 
-    fn selected_path(&self) -> Option<PathBuf> {
-        self.panes.get(self.active_pane).and_then(|s| {
-            s.entries.get(s.selected).map(|e| e.path.clone())
-        })
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        self.handle_message(message)
     }
 
-    pub fn update(&mut self, message: Message) -> Task<Message> {
+    fn handle_message(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::MoveUp => {
                 if self.filter_open && !self.filter_value.is_empty() {
@@ -205,6 +203,7 @@ impl App {
                 }
             }
             Message::PaneClicked(pane) => {
+                self.context_menu = None;
                 self.active_pane = pane;
                 return self.load_git_task();
             }
@@ -214,6 +213,7 @@ impl App {
 
             // ダブルクリック検出
             Message::FileSelected(pane, index) => {
+                self.context_menu = None;
                 let now = Instant::now();
                 let is_double = self
                     .last_click
@@ -349,29 +349,35 @@ impl App {
 
             // ── ファイル操作 ──
             Message::FileOpRenameOpen => {
-                if let Some(src) = self.selected_path() {
-                    let name = src.file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    self.close_overlays();
-                    self.dialog = Some(DialogState::Rename { original: src, value: name });
-                    return text_input::focus("dialog-input");
+                // ダイアログではなくファイル行のインライン入力に切り替え
+                let pane = self.active_pane;
+                if let Some(state) = self.panes.get(pane) {
+                    let idx = state.selected;
+                    if let Some(entry) = state.entries.get(idx) {
+                        let path = entry.path.clone();
+                        let name = entry.name.clone();
+                        self.context_menu = None;
+                        self.inline_rename = Some((pane, idx, path, name));
+                        return text_input::focus("inline-rename");
+                    }
                 }
             }
             Message::FileOpRenameChanged(v) => {
-                if let Some(DialogState::Rename { value, .. }) = &mut self.dialog {
+                if let Some((_, _, _, ref mut value)) = self.inline_rename {
                     *value = v;
                 }
             }
             Message::FileOpRenameConfirm => {
-                if let Some(DialogState::Rename { original, value }) = self.dialog.take() {
+                if let Some((_, _, original, value)) = self.inline_rename.take() {
                     if !value.is_empty() {
                         if let Some(parent) = original.parent() {
                             let dst = parent.join(&value);
-                            if let Err(e) = std::fs::rename(&original, &dst) {
-                                self.set_error(format!("名前変更に失敗: {}", e));
-                            } else {
-                                self.clear_error();
+                            if dst != original {
+                                if let Err(e) = std::fs::rename(&original, &dst) {
+                                    self.set_error(format!("名前変更に失敗: {}", e));
+                                } else {
+                                    self.clear_error();
+                                }
                             }
                         }
                     }
@@ -478,6 +484,7 @@ impl App {
             }
             Message::FileOpDialogClose => {
                 self.dialog = None;
+                self.inline_rename = None;
             }
 
             // ── ソート ──
@@ -547,9 +554,12 @@ impl App {
             }
 
             // ── ウィンドウリサイズ ──
-            Message::WindowResized(w, h) => {
-                self.window_size = (w, h);
-                self.save_session();
+            Message::WindowResized(win_id, w, h) => {
+                // メインウィンドウのリサイズのみ記録（ポップアップのサイズは無視）
+                if Some(win_id) == self.main_window {
+                    self.window_size = (w, h);
+                    self.save_session();
+                }
             }
 
             // ── 複数選択 ──
@@ -692,21 +702,26 @@ impl App {
                 }
             }
 
-            // ── ファイルプロパティ ──
+            // ── ファイルプロパティ（Windows ネイティブダイアログ）──
             Message::FilePropertiesOpen => {
-                let props = self.panes.get(self.active_pane)
+                if let Some(entry) = self.panes.get(self.active_pane)
                     .and_then(|s| s.entries.get(s.selected))
-                    .map(|entry| {
-                        let size = if entry.is_dir {
-                            ops::dir_size(&entry.path)
-                        } else {
-                            entry.size
-                        };
-                        (entry.name.clone(), entry.path.clone(), entry.is_dir, size, entry.modified)
-                    });
-                if let Some((name, path, is_dir, size, modified)) = props {
-                    self.close_overlays();
-                    self.dialog = Some(DialogState::Properties { name, path, is_dir, size, modified });
+                {
+                    let parent = entry.path.parent()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let name = entry.path.file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let cmd = format!(
+                        r#"$sh = New-Object -ComObject Shell.Application; $sh.NameSpace('{}').ParseName('{}').InvokeVerbEx('Properties')"#,
+                        parent.replace('\'', "''"),
+                        name.replace('\'', "''"),
+                    );
+                    let _ = std::process::Command::new("powershell")
+                        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &cmd])
+                        .spawn();
+                    self.context_menu = None;
                 }
             }
 
@@ -779,6 +794,97 @@ impl App {
                 self.refresh_sync(); return self.load_git_task();
             }
 
+            // ── 右クリックコンテキストメニュー（S4: マルチウィンドウポップアップ）──
+            Message::CursorMoved(window_id, x, y) => {
+                // ポップアップウィンドウ以外のイベントをメインウィンドウとして記録
+                if self.context_menu_window != Some(window_id) {
+                    self.main_window = Some(window_id);
+                    self.cursor_pos = Point { x, y };
+                }
+            }
+            Message::MousePressed(win_id) => {
+                // メインウィンドウへのクリック → コンテキストメニューを閉じる
+                if Some(win_id) == self.main_window {
+                    if let Some(id) = self.context_menu_window.take() {
+                        self.context_menu = None;
+                        return window::close(id);
+                    }
+                }
+            }
+            Message::ContextMenuOpen(pane, file_idx) => {
+                self.active_pane = pane;
+                if let Some(idx) = file_idx {
+                    if let Some(s) = self.panes.get_mut(pane) {
+                        s.selected = idx;
+                    }
+                }
+                self.context_menu = Some((pane, file_idx));
+                // メインウィンドウのスクリーン座標を取得 → ContextMenuGotPosition へ
+                if let Some(main_id) = self.main_window {
+                    return window::get_position(main_id)
+                        .map(Message::ContextMenuGotPosition);
+                }
+            }
+            Message::ContextMenuGotPosition(screen_pos) => {
+                let Some((_, file_idx)) = self.context_menu else {
+                    return Task::none();
+                };
+                let has_file = file_idx.is_some();
+                let has_clipboard = self.clipboard.is_some();
+
+                // メニュー高さ: padding_top(5) + font_size(13) + padding_bottom(5) = 23px/item
+                // separator: 1px、コンテナ上下padding: 4×2 = 8px
+                let item_count: f32 = if has_file {
+                    if has_clipboard { 9.0 } else { 8.0 }
+                } else {
+                    if has_clipboard { 3.0 } else { 2.0 }
+                };
+                let sep_count: f32 = if has_file { 3.0 } else { if has_clipboard { 1.0 } else { 0.0 } };
+                let menu_h = item_count * 25.0 + sep_count * 1.0 + 8.0;
+                let menu_w = 210.0_f32;
+
+                // ウィンドウ端を考慮して位置を調整
+                let (win_w, win_h) = self.window_size;
+                let cx = self.cursor_pos.x;
+                let cy = self.cursor_pos.y;
+                let adj_x = if cx + menu_w > win_w { cx - menu_w } else { cx };
+                let adj_y = if cy + menu_h > win_h { cy - menu_h } else { cy };
+
+                let base_x = screen_pos.map(|p| p.x).unwrap_or(0.0);
+                let base_y = screen_pos.map(|p| p.y).unwrap_or(0.0);
+
+                let (popup_id, open_task) = window::open(window::Settings {
+                    size: Size { width: menu_w, height: menu_h },
+                    position: window::Position::Specific(Point {
+                        x: base_x + adj_x,
+                        y: base_y + adj_y,
+                    }),
+                    resizable: false,
+                    decorations: false,
+                    level: window::Level::AlwaysOnTop,
+                    exit_on_close_request: false,
+                    ..Default::default()
+                });
+                self.context_menu_window = Some(popup_id);
+                return open_task.map(|_| Message::ContextMenuWindowOpened);
+            }
+            Message::ContextMenuWindowOpened => {
+                // no-op: window::open Task の完了通知
+            }
+            Message::ContextMenuClose => {
+                if let Some(id) = self.context_menu_window.take() {
+                    self.context_menu = None;
+                    return window::close(id);
+                }
+                self.context_menu = None;
+            }
+            Message::MainWindowOpened => {
+                // no-op: 起動時の window::open Task 完了通知
+            }
+            Message::AppQuit => {
+                std::process::exit(0);
+            }
+
             // ── 非同期ロード完了（Pf1/Pf2）──
             Message::DirLoaded(pane, dir, entries) => {
                 if let Some(state) = self.panes.get_mut(pane) {
@@ -805,12 +911,28 @@ impl App {
         }
         Task::none()
     }
-}
+}  // impl App
 
 pub(crate) fn on_key(key: Key, modifiers: Modifiers, app: &App) -> Option<Message> {
     // コピー・移動中はキー操作を受け付けない
     if app.progress_label.is_some() {
         return None;
+    }
+
+    // コンテキストメニューが開いている場合: Esc のみ処理
+    if app.context_menu.is_some() {
+        return match key {
+            Key::Named(Named::Escape) => Some(Message::ContextMenuClose),
+            _ => None,
+        };
+    }
+
+    // インラインリネーム中: Esc でキャンセル、Enter は text_input の on_submit で処理
+    if app.inline_rename.is_some() {
+        return match key {
+            Key::Named(Named::Escape) => Some(Message::FileOpDialogClose),
+            _ => None,
+        };
     }
 
     let any_overlay = app.jump_open || app.path_input_open || app.drive_open || app.filter_open;

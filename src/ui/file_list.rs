@@ -1,7 +1,7 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use iced::{
-    widget::{button, column, container, row, scrollable, text},
+    widget::{button, column, container, mouse_area, row, scrollable, text, text_input},
     Background, Color, Element, Length,
 };
 use iced::widget::pane_grid;
@@ -17,6 +17,7 @@ pub fn view<'a>(
     git_info: Option<&'a GitInfo>,
     filter: Option<&'a str>,
     cut_paths: &'a [std::path::PathBuf],
+    inline_rename: Option<(usize, &'a str)>,
 ) -> Element<'a, Message> {
     let filter_lower = filter.map(|f| f.to_lowercase());
 
@@ -132,29 +133,63 @@ pub fn view<'a>(
             };
             let date_str = entry.modified.map(format_date).unwrap_or_default();
 
-            let name_text = text(format!("{}{}", prefix, entry.name))
-                .size(14)
-                .color(text_color);
+            let is_renaming = inline_rename.map(|(idx, _)| idx) == Some(i);
             let git_text = text(git_label).size(12).color(git_color);
             let size_text = text(size_str).size(12).color(dim).width(70);
             let date_text = text(date_str).size(12).color(dim).width(90);
 
-            button(
+            let name_col: Element<Message> = if is_renaming {
+                let rename_val = inline_rename.map(|(_, v)| v).unwrap_or("");
                 row![
-                    row![name_text, git_text].width(Length::Fill),
-                    size_text,
-                    date_text,
+                    text(prefix).size(14).color(text_color),
+                    text_input("", rename_val)
+                        .id("inline-rename")
+                        .on_input(Message::FileOpRenameChanged)
+                        .on_submit(Message::FileOpRenameConfirm)
+                        .size(14)
+                        .style(|_t, _s| text_input::Style {
+                            background: iced::Background::Color(Color::from_rgb(0.12, 0.22, 0.38)),
+                            border: iced::Border {
+                                color: Color::from_rgb(0.4, 0.6, 1.0),
+                                width: 1.0,
+                                radius: 2.0.into(),
+                            },
+                            icon: Color::WHITE,
+                            placeholder: Color::from_rgb(0.5, 0.5, 0.6),
+                            value: Color::WHITE,
+                            selection: Color::from_rgb(0.2, 0.45, 0.8),
+                        })
+                        .width(Length::Fill),
                 ]
-                .width(Length::Fill),
+                .width(Length::Fill)
+                .into()
+            } else {
+                row![
+                    text(format!("{}{}", prefix, entry.name)).size(14).color(text_color),
+                    git_text,
+                ]
+                .width(Length::Fill)
+                .into()
+            };
+
+            mouse_area(
+                container(
+                    row![
+                        name_col,
+                        size_text,
+                        date_text,
+                    ]
+                    .width(Length::Fill),
+                )
+                .width(Length::Fill)
+                .padding([2, 8])
+                .style(move |_theme| container::Style {
+                    background: Some(Background::Color(bg_color)),
+                    ..Default::default()
+                }),
             )
             .on_press(Message::FileSelected(pane, i))
-            .width(Length::Fill)
-            .padding([2, 8])
-            .style(move |_theme, _status| iced::widget::button::Style {
-                background: Some(Background::Color(bg_color)),
-                border: iced::Border::default(),
-                ..Default::default()
-            })
+            .on_right_press(Message::ContextMenuOpen(pane, Some(i)))
             .into()
         })
         .collect();

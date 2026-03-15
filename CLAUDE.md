@@ -70,10 +70,10 @@ pub struct App {
 
 ```rust
 pub enum DialogState {
-    Rename { original: PathBuf, value: String },
-    Delete { target: PathBuf },
+    Delete { targets: Vec<PathBuf> },
     NewFolder { value: String },
     NewFile { value: String },
+    OverwriteConfirm { srcs, dst_dir, conflict_names, mode },
 }
 ```
 
