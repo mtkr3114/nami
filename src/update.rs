@@ -852,7 +852,7 @@ impl App {
                     if has_clipboard { 3.0 } else { 2.0 }
                 };
                 let sep_count: f32 = if has_file { 3.0 } else { if has_clipboard { 1.0 } else { 0.0 } };
-                let menu_h = item_count * 25.0 + sep_count * 1.0 + 8.0;
+                let menu_h = item_count * 24.0 + sep_count * 1.0 + 8.0;
                 let menu_w = 210.0_f32;
 
                 // ウィンドウ端を考慮して位置を調整

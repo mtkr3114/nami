@@ -82,7 +82,7 @@ pub fn view<'a>(
             let is_cursor = is_active && i == state.selected;
             let is_multi = is_active && state.selected_indices.contains(&i);
             let is_cut = cut_paths.contains(&entry.path);
-            let prefix = if entry.is_dir { "▶ " } else { "  " };
+            let prefix = if entry.is_dir { "▶ " } else { file_icon(&entry.name) };
 
             let base_text_color = if entry.is_dir {
                 Color::from_rgb(0.53, 0.81, 1.0)
@@ -204,6 +204,23 @@ pub fn view<'a>(
     .width(Length::Fill)
     .height(Length::Fill)
     .into()
+}
+
+fn file_icon(name: &str) -> &'static str {
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "rs" | "c" | "cpp" | "h" | "hpp" | "py" | "js" | "ts" | "jsx" | "tsx"
+        | "go" | "java" | "cs" | "rb" | "php" | "swift" | "kt" | "scala"
+        | "toml" | "yaml" | "yml" | "json" | "xml" | "html" | "css" | "scss" => "◈ ",
+        "txt" | "md" | "log" | "csv" | "ini" | "conf" | "cfg" => "≡ ",
+        "png" | "jpg" | "jpeg" | "gif" | "bmp" | "svg" | "ico" | "webp" | "tiff" => "□ ",
+        "mp3" | "wav" | "flac" | "aac" | "ogg" | "m4a" | "wma" => "♪ ",
+        "mp4" | "mkv" | "avi" | "mov" | "wmv" | "flv" | "webm" => "▷ ",
+        "zip" | "7z" | "tar" | "gz" | "bz2" | "xz" | "rar" | "cab" => "◉ ",
+        "exe" | "msi" | "bat" | "cmd" | "ps1" | "sh" => "◆ ",
+        "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" => "≡ ",
+        _ => "· ",
+    }
 }
 
 fn format_size(bytes: u64) -> String {
