@@ -746,6 +746,30 @@ impl App {
                 self.help_open = false;
             }
 
+            // ── テキストプレビュー (P) ──
+            Message::FilePreviewOpen => {
+                if let Some(state) = self.panes.get(self.active_pane) {
+                    if let Some(entry) = state.entries.get(state.selected) {
+                        if !entry.is_dir {
+                            let path = entry.path.clone();
+                            let name = entry.name.clone();
+                            match std::fs::read(&path) {
+                                Ok(bytes) => {
+                                    let truncated = &bytes[..bytes.len().min(4096)];
+                                    let content = String::from_utf8_lossy(truncated).into_owned();
+                                    self.close_overlays();
+                                    self.preview = Some((name, content));
+                                }
+                                Err(e) => self.set_error(format!("プレビュー失敗: {}", e)),
+                            }
+                        }
+                    }
+                }
+            }
+            Message::FilePreviewClose => {
+                self.preview = None;
+            }
+
             // ── 再帰ファイル検索 ──
             Message::SearchOpen => {
                 self.close_overlays();
@@ -973,6 +997,15 @@ pub(crate) fn on_key(key: Key, modifiers: Modifiers, app: &App) -> Option<Messag
         };
     }
 
+    // プレビューが開いている場合: Esc / P で閉じる
+    if app.preview.is_some() {
+        return match &key {
+            Key::Named(Named::Escape) => Some(Message::FilePreviewClose),
+            Key::Character(c) if c == "p" => Some(Message::FilePreviewClose),
+            _ => None,
+        };
+    }
+
     // ダイアログが開いている場合: Esc / Enter のみ処理
     if dialog.is_some() {
         return match &key {
@@ -1048,6 +1081,7 @@ pub(crate) fn on_key(key: Key, modifiers: Modifiers, app: &App) -> Option<Messag
         Key::Character(ref c) if c == "l" && modifiers.control() => Some(Message::PathInputOpen),
         Key::Character(ref c) if c == "/" => Some(Message::FilterOpen),
         Key::Character(ref c) if c == "?" => Some(Message::HelpOpen),
+        Key::Character(ref c) if c == "p" => Some(Message::FilePreviewOpen),
         Key::Character(ref c) if c == "s" && modifiers.control() && modifiers.shift() => Some(Message::SortToggleDir),
         Key::Character(ref c) if c == "s" && modifiers.control() => Some(Message::SortCycle),
         Key::Character(ref c) if c == "h" && modifiers.control() => Some(Message::ToggleHidden),

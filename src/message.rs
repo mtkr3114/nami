@@ -98,6 +98,10 @@ pub enum Message {
     // ターミナルをここで開く (Ctrl+T)
     OpenTerminal,
 
+    // テキストプレビュー (P)
+    FilePreviewOpen,
+    FilePreviewClose,
+
     // ブックマーク (Ctrl+B)
     BookmarkToggle,
     BookmarkRemove(PathBuf),

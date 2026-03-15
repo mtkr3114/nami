@@ -12,7 +12,7 @@ use iced::{
 use crate::fs::watch_sub;
 use crate::message::Message;
 use crate::state::{App, ClipboardOp};
-use crate::ui::{context_menu, dialog, drive_menu, file_list, filter_bar, help, jump_bar, path_input, search_bar, sidebar, status_bar};
+use crate::ui::{context_menu, dialog, drive_menu, file_list, filter_bar, help, jump_bar, path_input, preview, search_bar, sidebar, status_bar};
 
 fn event_listener(
     ev: Event,
@@ -107,6 +107,9 @@ impl App {
         }
         if let Some(dlg) = &self.dialog {
             col.push(dialog::view(dlg));
+        }
+        if let Some((filename, content)) = &self.preview {
+            col.push(preview::view(filename, content));
         }
         col.push(status);
 

@@ -77,6 +77,8 @@ pub struct App {
     pub context_menu: Option<(pane_grid::Pane, Option<usize>)>,
     /// インラインリネーム: (ペイン, エントリindex, 元のパス, 現在の入力値)
     pub inline_rename: Option<(pane_grid::Pane, usize, PathBuf, String)>,
+    /// テキストプレビュー: (ファイル名, 内容)
+    pub preview: Option<(String, String)>,
 }
 
 impl App {
@@ -138,6 +140,7 @@ impl App {
             context_menu_window: None,
             context_menu: None,
             inline_rename: None,
+            preview: None,
         };
         let init_task = Task::batch([
             open_task.map(|_| Message::MainWindowOpened),
@@ -176,6 +179,7 @@ impl App {
         self.search_query.clear();
         self.search_results.clear();
         self.search_selected = 0;
+        self.preview = None;
     }
 
     pub(crate) fn set_error(&mut self, msg: impl Into<String>) {
