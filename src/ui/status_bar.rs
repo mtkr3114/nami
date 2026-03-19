@@ -62,7 +62,7 @@ pub fn view(app: &App) -> Element<'_, Message> {
     // 1行目: パス・状態情報
     let line1 = format!("{}{}{}{}{}{}  [{} items]", active_dir, branch_str, sort_str, hidden_str, selection_str, disk_str, item_count);
     // 2行目: キーヒント
-    let hint = "↑↓:移動  Enter:開く  BS:親へ  Tab:切替  F2:名前変更  F5:コピー  F6:移動  F7:新規フォルダ  F8:削除  Ctrl+J:Jump  Ctrl+S:ソート  Ctrl+H:隠しファイル  ?:ヘルプ";
+    let hint = "↑↓:移動  Enter:開く  BS:親へ  Tab:切替  F2:名前変更  F5:コピー  F6:移動  F7:新規フォルダ  Del:ゴミ箱  Ctrl+J:Jump  Ctrl+S:ソート  Ctrl+H:隠しファイル  ?:ヘルプ";
 
     let mut rows: Vec<Element<Message>> = Vec::new();
 

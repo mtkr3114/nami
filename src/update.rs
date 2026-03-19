@@ -409,38 +409,6 @@ impl App {
                     self.refresh_sync(); return self.load_git_task();
                 }
             }
-            Message::FileOpDeleteOpen => {
-                let targets = self.panes.get(self.active_pane)
-                    .map(|s| s.effective_paths())
-                    .unwrap_or_default();
-                if !targets.is_empty() {
-                    self.close_overlays();
-                    self.dialog = Some(DialogState::Delete { targets });
-                }
-            }
-            Message::FileOpDeleteConfirm => {
-                if let Some(DialogState::Delete { targets }) = self.dialog.take() {
-                    let mut first_err: Option<String> = None;
-                    for target in &targets {
-                        let result = if target.is_dir() {
-                            std::fs::remove_dir_all(target)
-                        } else {
-                            std::fs::remove_file(target)
-                        };
-                        if let Err(e) = result {
-                            if first_err.is_none() {
-                                first_err = Some(format!("削除に失敗: {}", e));
-                            }
-                        }
-                    }
-                    if let Some(e) = first_err {
-                        self.set_error(e);
-                    } else {
-                        self.clear_error();
-                    }
-                    self.refresh_sync(); return self.load_git_task();
-                }
-            }
             Message::FileOpCopyToOther => {
                 if let Some(dst_dir) = self.other_pane_dir() {
                     let srcs = self.panes.get(self.active_pane)
@@ -1276,7 +1244,6 @@ pub(crate) fn on_key(key: Key, modifiers: Modifiers, app: &App) -> Option<Messag
         return match &key {
             Key::Named(Named::Escape) => Some(Message::FileOpDialogClose),
             Key::Named(Named::Enter) => match dialog {
-                Some(DialogState::Delete { .. }) => Some(Message::FileOpDeleteConfirm),
                 Some(DialogState::OverwriteConfirm { .. }) => Some(Message::FileOpOverwriteConfirm),
                 _ => None,
             },
@@ -1338,7 +1305,6 @@ pub(crate) fn on_key(key: Key, modifiers: Modifiers, app: &App) -> Option<Messag
         Key::Named(Named::F6) => Some(Message::FileOpMoveToOther),
         Key::Named(Named::F7) if modifiers.shift() => Some(Message::FileOpNewFileOpen),
         Key::Named(Named::F7) => Some(Message::FileOpNewFolderOpen),
-        Key::Named(Named::F8) => Some(Message::FileOpDeleteOpen),
         Key::Named(Named::F12) => Some(Message::ToggleSinglePane),
         Key::Character(ref c) if c == "r" && modifiers.control() => Some(Message::Refresh),
         Key::Character(ref c) if c == "f" && modifiers.control() => Some(Message::SearchOpen),

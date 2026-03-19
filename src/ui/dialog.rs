@@ -8,48 +8,6 @@ use crate::message::Message;
 
 pub fn view(state: &DialogState) -> Element<'_, Message> {
     let content: Element<Message> = match state {
-        DialogState::Delete { targets } => {
-            let msg = if targets.len() == 1 {
-                let name = targets[0].file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| targets[0].to_string_lossy().into_owned());
-                format!("\"{}\" を削除しますか？", name)
-            } else {
-                format!("{} 個のアイテムを削除しますか？", targets.len())
-            };
-            let confirm_btn = button(text("削除").size(13).color(Color::from_rgb(1.0, 0.4, 0.4)))
-                .on_press(Message::FileOpDeleteConfirm)
-                .padding([4, 14])
-                .style(|_t, _s| iced::widget::button::Style {
-                    background: Some(Background::Color(Color::from_rgb(0.35, 0.1, 0.1))),
-                    border: iced::Border {
-                        color: Color::from_rgb(0.7, 0.2, 0.2),
-                        width: 1.0,
-                        radius: 3.0.into(),
-                    },
-                    ..Default::default()
-                });
-            let cancel_btn = button(text("キャンセル").size(13).color(Color::from_rgb(0.7, 0.7, 0.7)))
-                .on_press(Message::FileOpDialogClose)
-                .padding([4, 14])
-                .style(|_t, _s| iced::widget::button::Style {
-                    background: Some(Background::Color(Color::from_rgb(0.2, 0.2, 0.25))),
-                    border: iced::Border {
-                        color: Color::from_rgb(0.4, 0.4, 0.5),
-                        width: 1.0,
-                        radius: 3.0.into(),
-                    },
-                    ..Default::default()
-                });
-            column![
-                text(msg).size(13).color(Color::from_rgb(1.0, 0.75, 0.75)),
-                row![confirm_btn, cancel_btn].spacing(10),
-                hint_text("Enter:削除  Esc:キャンセル"),
-            ]
-            .spacing(8)
-            .into()
-        }
-
         DialogState::NewFolder { value } => {
             let input = text_input("フォルダ名...", value)
                 .id("dialog-input")

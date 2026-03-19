@@ -45,8 +45,6 @@ pub enum Message {
     FileOpRenameOpen,
     FileOpRenameChanged(String),
     FileOpRenameConfirm,
-    FileOpDeleteOpen,
-    FileOpDeleteConfirm,
     FileOpCopyToOther,
     FileOpMoveToOther,
     FileOpNewFolderOpen,

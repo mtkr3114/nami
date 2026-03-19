@@ -29,7 +29,6 @@ pub enum CopyMoveMode {
 
 #[derive(Debug, Clone)]
 pub enum DialogState {
-    Delete { targets: Vec<PathBuf> },
     NewFolder { value: String },
     NewFile { value: String },
     OverwriteConfirm {

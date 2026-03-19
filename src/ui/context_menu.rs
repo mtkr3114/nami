@@ -32,7 +32,6 @@ pub fn view_popup(app: &App) -> Element<'_, Message> {
         }
         items.push(separator());
         items.push(menu_item("ゴミ箱へ送る (Del)", Message::TrashSelected));
-        items.push(menu_item("完全削除 (F8)", Message::FileOpDeleteOpen));
         items.push(separator());
         items.push(menu_item("プロパティ (Alt+Enter)", Message::FilePropertiesOpen));
         items.push(separator());
