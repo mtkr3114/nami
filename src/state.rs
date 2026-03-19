@@ -88,7 +88,6 @@ pub struct App {
     /// タイプ・アヘッド選択
     pub typeahead_open: bool,
     pub typeahead_buf: String,
-    pub typeahead_last: Option<std::time::Instant>,
     /// ディスク空き容量 (free, total)
     pub disk_info: Option<(u64, u64)>,
 }
@@ -165,7 +164,6 @@ impl App {
             single_pane: false,
             typeahead_open: false,
             typeahead_buf: String::new(),
-            typeahead_last: None,
             disk_info: None,
         };
         let init_task = Task::batch([

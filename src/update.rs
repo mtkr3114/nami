@@ -117,6 +117,18 @@ impl App {
         ])
     }
 
+    fn typeahead_jump(&mut self) {
+        let query = self.typeahead_buf.to_lowercase();
+        if query.is_empty() { return; }
+        if let Some(state) = self.panes.get_mut(self.active_pane) {
+            if let Some(idx) = state.entries.iter().position(|e| e.name.to_lowercase().starts_with(&query)) {
+                state.selected = idx;
+                state.selected_indices.clear();
+                state.scroll_key = state.entries[idx].name.clone();
+            }
+        }
+    }
+
     fn disk_fetch_task(&self) -> Task<Message> {
         let drive = self.panes.get(self.active_pane)
             .and_then(|s| s.current_dir.components().next())
@@ -1096,7 +1108,6 @@ impl App {
             Message::TypeAheadOpen => {
                 self.typeahead_open = true;
                 self.typeahead_buf.clear();
-                self.typeahead_last = None;
             }
 
             Message::TypeAheadClose => {
@@ -1105,31 +1116,12 @@ impl App {
             }
 
             Message::TypeAhead(ch) => {
-                let now = std::time::Instant::now();
-                let reset = self.typeahead_last
-                    .map(|t| now.duration_since(t).as_millis() > 800)
-                    .unwrap_or(true);
-                if reset {
-                    self.typeahead_buf.clear();
-                }
                 self.typeahead_buf.push_str(&ch);
-                self.typeahead_last = Some(now);
-
-                let query = self.typeahead_buf.to_lowercase();
-                if let Some(state) = self.panes.get_mut(self.active_pane) {
-                    let len = state.entries.len();
-                    if len == 0 { return Task::none(); }
-                    let start = state.selected;
-                    for i in 1..=len {
-                        let idx = (start + i) % len;
-                        if state.entries[idx].name.to_lowercase().starts_with(&query) {
-                            state.selected = idx;
-                            state.selected_indices.clear();
-                            state.scroll_key = state.entries[idx].name.clone();
-                            break;
-                        }
-                    }
-                }
+                self.typeahead_jump();
+            }
+            Message::TypeAheadBackspace => {
+                self.typeahead_buf.pop();
+                self.typeahead_jump();
             }
 
             Message::TitleBarDrag => {
@@ -1261,16 +1253,22 @@ pub(crate) fn on_key(key: Key, modifiers: Modifiers, app: &App) -> Option<Messag
         };
     }
 
-    // タイプ・アヘッドモード中: 文字キーでジャンプ、Esc/` で終了
+    // タイプ・アヘッドモード中: 文字入力でジャンプ、↑↓/Enter/BSは通常動作、Esc/F9で終了
     if app.typeahead_open {
-        return match &key {
-            Key::Named(Named::Escape) => Some(Message::TypeAheadClose),
-            Key::Named(Named::F9) => Some(Message::TypeAheadClose),
-            Key::Character(c) if !modifiers.control() && !modifiers.alt() => {
-                Some(Message::TypeAhead(c.to_string()))
+        match &key {
+            Key::Named(Named::Escape) => return Some(Message::TypeAheadClose),
+            Key::Named(Named::F9) => return Some(Message::TypeAheadClose),
+            Key::Named(Named::Backspace) if !modifiers.control() && !modifiers.alt() => {
+                return Some(Message::TypeAheadBackspace);
             }
-            _ => None,
-        };
+            // ↑↓/Enter/BS はモードを抜けずに通常処理へフォールスルー
+            Key::Named(Named::ArrowUp | Named::ArrowDown | Named::Enter) => {}
+            Key::Named(Named::Backspace) => {}
+            Key::Character(c) if !modifiers.control() && !modifiers.alt() => {
+                return Some(Message::TypeAhead(c.to_string()));
+            }
+            _ => {}
+        }
     }
 
     // ダイアログが開いている場合: Esc / Enter のみ処理

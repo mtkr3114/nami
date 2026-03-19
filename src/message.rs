@@ -164,6 +164,7 @@ pub enum Message {
     TypeAheadOpen,
     TypeAheadClose,
     TypeAhead(String),
+    TypeAheadBackspace,
 
     // ディスク空き容量 (F16)
     DiskInfoLoaded(u64, u64),  // (free, total)
