@@ -13,6 +13,14 @@ pub struct Session {
     pub window_width: f32,
     #[serde(default = "default_height")]
     pub window_height: f32,
+    #[serde(default)]
+    pub left_tabs: Vec<PathBuf>,
+    #[serde(default)]
+    pub left_active_tab: usize,
+    #[serde(default)]
+    pub right_tabs: Vec<PathBuf>,
+    #[serde(default)]
+    pub right_active_tab: usize,
 }
 
 fn default_width() -> f32 { 1280.0 }
@@ -20,7 +28,16 @@ fn default_height() -> f32 { 800.0 }
 
 impl Session {
     pub fn new(left_dir: PathBuf, right_dir: PathBuf) -> Self {
-        Self { left_dir, right_dir, window_width: default_width(), window_height: default_height() }
+        Self {
+            left_dir,
+            right_dir,
+            window_width: default_width(),
+            window_height: default_height(),
+            left_tabs: vec![],
+            left_active_tab: 0,
+            right_tabs: vec![],
+            right_active_tab: 0,
+        }
     }
 
     pub fn with_size(mut self, width: f32, height: f32) -> Self {

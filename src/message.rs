@@ -176,6 +176,10 @@ pub enum Message {
     AddressBarChanged(String),
     AddressBarConfirm,
     AddressBarCancel,
+    AddressBarCompletionNext,
+    AddressBarCompletionPrev,
+    AddressBarCompletionAccept,
+    AddressBarCompletionSelect(usize),
 
     // ディスク空き容量 (F16)
     DiskInfoLoaded(u64, u64),  // (free, total)

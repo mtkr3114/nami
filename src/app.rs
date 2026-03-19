@@ -133,6 +133,55 @@ impl App {
         }
     }
 
+    fn address_completion_view(&self) -> Element<'_, Message> {
+        let rows: Vec<Element<Message>> = self.address_completions
+            .iter()
+            .enumerate()
+            .map(|(i, path)| {
+                let is_sel = i == self.address_completion_selected;
+                let bg = if is_sel {
+                    Color::from_rgb(0.18, 0.35, 0.65)
+                } else {
+                    Color::TRANSPARENT
+                };
+                let display = path.trim_end_matches('\\');
+                let label = PathBuf::from(display)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| display.to_string());
+                button(
+                    row![
+                        text(format!("  {}", label)).size(13).color(Color::from_rgb(0.88, 0.88, 0.92)),
+                        text(format!("  {}", display)).size(11).color(Color::from_rgb(0.45, 0.55, 0.7)),
+                    ]
+                )
+                .on_press(Message::AddressBarCompletionSelect(i))
+                .width(Length::Fill)
+                .padding([4, 8])
+                .style(move |_t, _s| iced::widget::button::Style {
+                    background: Some(Background::Color(bg)),
+                    border: iced::Border::default(),
+                    ..Default::default()
+                })
+                .into()
+            })
+            .collect();
+
+        container(column(rows))
+            .width(Length::Fill)
+            .padding([2, 0])
+            .style(|_theme| container::Style {
+                background: Some(Background::Color(Color::from_rgb(0.10, 0.10, 0.16))),
+                border: iced::Border {
+                    color: Color::from_rgb(0.3, 0.4, 0.6),
+                    width: 1.0,
+                    radius: 0.0.into(),
+                },
+                ..Default::default()
+            })
+            .into()
+    }
+
     fn view_main(&self) -> Element<'_, Message> {
         let active_dir_path = self.panes.get(self.active_pane).map(|tp| tp.active().current_dir.as_path());
         let side = sidebar::view(active_dir_path, &self.bookmarks.entries);
@@ -150,11 +199,15 @@ impl App {
                 let inline_rename = self.inline_rename.as_ref()
                     .filter(|(p, _, _, _)| *p == pane)
                     .map(|(_, idx, _, val)| (*idx, val.as_str()));
-                let content = column![
-                    self.tab_bar(tab_pane, pane),
-                    self.address_bar(tab_pane, pane),
-                    file_list::view(state, true, pane, self.git_info.as_ref(), filter, cut_paths, inline_rename),
-                ].height(Length::Fill);
+                let mut pane_items: Vec<Element<Message>> = vec![
+                    self.tab_bar(tab_pane, pane).into(),
+                    self.address_bar(tab_pane, pane).into(),
+                ];
+                if self.address_editing == Some(pane) && !self.address_completions.is_empty() {
+                    pane_items.push(self.address_completion_view());
+                }
+                pane_items.push(file_list::view(state, true, pane, self.git_info.as_ref(), filter, cut_paths, inline_rename).into());
+                let content = column(pane_items).height(Length::Fill);
                 row![side, content].height(Length::Fill)
             } else {
                 row![side].height(Length::Fill)
@@ -175,10 +228,12 @@ impl App {
                     .map(|(_, idx, _, val)| (*idx, val.as_str()));
                 let tab_bar = self.tab_bar(tab_pane, pane);
                 let addr_bar = self.address_bar(tab_pane, pane);
-                let content = column![
-                    addr_bar,
-                    file_list::view(state, is_active, pane, git, filter, cut_paths, inline_rename),
-                ].height(Length::Fill);
+                let mut content_items: Vec<Element<Message>> = vec![addr_bar.into()];
+                if self.address_editing == Some(pane) && !self.address_completions.is_empty() {
+                    content_items.push(self.address_completion_view());
+                }
+                content_items.push(file_list::view(state, is_active, pane, git, filter, cut_paths, inline_rename).into());
+                let content = column(content_items).height(Length::Fill);
                 let title_bar = pane_grid::TitleBar::new(tab_bar).padding(0);
                 pane_grid::Content::new(content).title_bar(title_bar)
             })

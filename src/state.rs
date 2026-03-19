@@ -92,6 +92,9 @@ pub struct App {
     /// アドレスバー編集中のペインと入力値
     pub address_editing: Option<pane_grid::Pane>,
     pub address_value: String,
+    /// アドレスバー補完候補
+    pub address_completions: Vec<String>,
+    pub address_completion_selected: usize,
 }
 
 impl App {
@@ -103,9 +106,39 @@ impl App {
             .map(|s| (s.left_dir.clone(), s.right_dir.clone(), s.window_width, s.window_height))
             .unwrap_or_else(|| (home.clone(), home, 1280.0, 800.0));
 
-        let (mut panes, left_pane) = pane_grid::State::new(TabPane::new(left_dir));
+        let left_tab_pane = if let Some(s) = &saved {
+            if s.left_tabs.len() > 1 {
+                let mut tp = TabPane::new(s.left_tabs[0].clone());
+                for dir in s.left_tabs.iter().skip(1) {
+                    tp.new_tab(dir.clone());
+                }
+                tp.switch_tab(s.left_active_tab);
+                tp
+            } else {
+                TabPane::new(left_dir)
+            }
+        } else {
+            TabPane::new(left_dir)
+        };
+
+        let right_tab_pane = if let Some(s) = &saved {
+            if s.right_tabs.len() > 1 {
+                let mut tp = TabPane::new(s.right_tabs[0].clone());
+                for dir in s.right_tabs.iter().skip(1) {
+                    tp.new_tab(dir.clone());
+                }
+                tp.switch_tab(s.right_active_tab);
+                tp
+            } else {
+                TabPane::new(right_dir)
+            }
+        } else {
+            TabPane::new(right_dir)
+        };
+
+        let (mut panes, left_pane) = pane_grid::State::new(left_tab_pane);
         let _right = panes
-            .split(pane_grid::Axis::Vertical, left_pane, TabPane::new(right_dir))
+            .split(pane_grid::Axis::Vertical, left_pane, right_tab_pane)
             .map(|(p, _)| p);
 
         let jump_db = JumpDb::load();
@@ -169,6 +202,8 @@ impl App {
             disk_info: None,
             address_editing: None,
             address_value: String::new(),
+            address_completions: Vec::new(),
+            address_completion_selected: 0,
         };
         let init_task = Task::batch([
             open_task.map(|_| Message::MainWindowOpened),
@@ -178,15 +213,23 @@ impl App {
     }
 
     pub fn save_session(&self) {
-        let dirs: Vec<PathBuf> = self.panes.iter().map(|(_, tp)| tp.active().current_dir.clone()).collect();
+        let pane_list: Vec<&TabPane> = self.panes.iter().map(|(_, tp)| tp).collect();
         let (w, h) = self.window_size;
-        let session = if dirs.len() >= 2 {
-            Session::new(dirs[0].clone(), dirs[1].clone())
-        } else if let Some(d) = dirs.first() {
-            Session::new(d.clone(), d.clone())
-        } else {
-            return;
+        let (left_tp, right_tp) = match pane_list.as_slice() {
+            [l, r, ..] => (*l, *r),
+            [l] => (*l, *l),
+            [] => return,
         };
+        let left_tabs: Vec<PathBuf> = left_tp.tabs.iter().map(|s| s.current_dir.clone()).collect();
+        let right_tabs: Vec<PathBuf> = right_tp.tabs.iter().map(|s| s.current_dir.clone()).collect();
+        let mut session = Session::new(
+            left_tp.active().current_dir.clone(),
+            right_tp.active().current_dir.clone(),
+        );
+        session.left_tabs = left_tabs;
+        session.left_active_tab = left_tp.active_tab;
+        session.right_tabs = right_tabs;
+        session.right_active_tab = right_tp.active_tab;
         session::save(&session.with_size(w, h));
     }
 
@@ -213,6 +256,8 @@ impl App {
         self.recent_entries.clear();
         self.address_editing = None;
         self.address_value.clear();
+        self.address_completions.clear();
+        self.address_completion_selected = 0;
     }
 
     pub(crate) fn set_error(&mut self, msg: impl Into<String>) {

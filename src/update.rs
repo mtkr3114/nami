@@ -1141,12 +1141,16 @@ impl App {
                 return text_input::focus("address-bar-input");
             }
             Message::AddressBarChanged(v) => {
-                self.address_value = v;
+                self.address_value = v.clone();
+                self.address_completions = list_address_completions(&v);
+                self.address_completion_selected = 0;
             }
             Message::AddressBarConfirm => {
                 if let Some(_pane) = self.address_editing.take() {
                     let path = PathBuf::from(&self.address_value);
                     self.address_value.clear();
+                    self.address_completions.clear();
+                    self.address_completion_selected = 0;
                     if path.is_dir() {
                         return self.navigate_active(path);
                     } else {
@@ -1157,6 +1161,38 @@ impl App {
             Message::AddressBarCancel => {
                 self.address_editing = None;
                 self.address_value.clear();
+                self.address_completions.clear();
+                self.address_completion_selected = 0;
+            }
+            Message::AddressBarCompletionNext => {
+                if !self.address_completions.is_empty() {
+                    self.address_completion_selected =
+                        (self.address_completion_selected + 1) % self.address_completions.len();
+                }
+            }
+            Message::AddressBarCompletionPrev => {
+                if !self.address_completions.is_empty() {
+                    let len = self.address_completions.len();
+                    self.address_completion_selected =
+                        if self.address_completion_selected == 0 { len - 1 } else { self.address_completion_selected - 1 };
+                }
+            }
+            Message::AddressBarCompletionAccept => {
+                if let Some(val) = self.address_completions.get(self.address_completion_selected).cloned() {
+                    self.address_value = val.clone();
+                    self.address_completions = list_address_completions(&val);
+                    self.address_completion_selected = 0;
+                    return text_input::focus("address-bar-input");
+                }
+            }
+            Message::AddressBarCompletionSelect(i) => {
+                self.address_completion_selected = i;
+                if let Some(val) = self.address_completions.get(i).cloned() {
+                    self.address_value = val.clone();
+                    self.address_completions = list_address_completions(&val);
+                    self.address_completion_selected = 0;
+                    return text_input::focus("address-bar-input");
+                }
             }
 
             Message::TypeAheadOpen => {
@@ -1257,11 +1293,26 @@ pub(crate) fn on_key(key: Key, modifiers: Modifiers, app: &App) -> Option<Messag
         };
     }
 
-    // アドレスバー編集中: Enter/Esc のみ処理（他はtext_inputが受け取る）
+    // アドレスバー編集中: Enter/Esc/↓↑/Tab のみ処理（他はtext_inputが受け取る）
     if app.address_editing.is_some() {
         return match key {
-            Key::Named(Named::Enter) => Some(Message::AddressBarConfirm),
-            Key::Named(Named::Escape) => Some(Message::AddressBarCancel),
+            Key::Named(Named::Enter) => {
+                if !app.address_completions.is_empty() {
+                    Some(Message::AddressBarCompletionAccept)
+                } else {
+                    Some(Message::AddressBarConfirm)
+                }
+            }
+            Key::Named(Named::Escape) => {
+                if app.address_completions.is_empty() {
+                    Some(Message::AddressBarCancel)
+                } else {
+                    Some(Message::AddressBarCancel)
+                }
+            }
+            Key::Named(Named::ArrowDown) => Some(Message::AddressBarCompletionNext),
+            Key::Named(Named::ArrowUp) => Some(Message::AddressBarCompletionPrev),
+            Key::Named(Named::Tab) => Some(Message::AddressBarCompletionAccept),
             _ => None,
         };
     }
@@ -1455,4 +1506,44 @@ fn fetch_disk_info(drive: &str) -> Option<(u64, u64)> {
     let free: u64 = parts.next()?.trim().parse().ok()?;
     let total: u64 = parts.next()?.trim().parse().ok()?;
     Some((free, total))
+}
+
+/// アドレスバー入力に基づいてサブディレクトリ候補を列挙する
+pub(crate) fn list_address_completions(input: &str) -> Vec<String> {
+    if input.is_empty() {
+        return vec![];
+    }
+    let input_path = PathBuf::from(input);
+    let (dir, prefix) = if input.ends_with('\\') || input.ends_with('/') {
+        (input_path, String::new())
+    } else {
+        let prefix = input_path.file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        let parent = input_path.parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or(input_path.clone());
+        (parent, prefix)
+    };
+
+    let Ok(rd) = std::fs::read_dir(&dir) else { return vec![]; };
+    let mut results: Vec<String> = rd
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+        .filter(|e| {
+            if prefix.is_empty() {
+                true
+            } else {
+                e.file_name().to_string_lossy().to_lowercase().starts_with(&prefix)
+            }
+        })
+        .map(|e| {
+            let mut p = e.path().to_string_lossy().into_owned();
+            p.push('\\');
+            p
+        })
+        .collect();
+    results.sort();
+    results.truncate(12);
+    results
 }
