@@ -6,6 +6,60 @@ use std::{
 
 use crate::fs::entry::{read_dir, FileEntry};
 
+// ── TabPane: 各ペインのタブ管理 ────────────────────────────────────────────
+
+#[derive(Debug, Clone)]
+pub struct TabPane {
+    pub tabs: Vec<PaneState>,
+    pub active_tab: usize,
+}
+
+impl TabPane {
+    pub fn new(dir: PathBuf) -> Self {
+        Self {
+            tabs: vec![PaneState::new(dir)],
+            active_tab: 0,
+        }
+    }
+
+    pub fn active(&self) -> &PaneState {
+        &self.tabs[self.active_tab]
+    }
+
+    pub fn active_mut(&mut self) -> &mut PaneState {
+        &mut self.tabs[self.active_tab]
+    }
+
+    pub fn new_tab(&mut self, dir: PathBuf) {
+        self.tabs.push(PaneState::new(dir));
+        self.active_tab = self.tabs.len() - 1;
+    }
+
+    pub fn close_tab(&mut self) {
+        if self.tabs.len() <= 1 { return; }
+        self.tabs.remove(self.active_tab);
+        self.active_tab = self.active_tab.min(self.tabs.len() - 1);
+    }
+
+    pub fn switch_tab(&mut self, idx: usize) {
+        if idx < self.tabs.len() {
+            self.active_tab = idx;
+        }
+    }
+
+    pub fn next_tab(&mut self) {
+        self.active_tab = (self.active_tab + 1) % self.tabs.len();
+    }
+
+    pub fn prev_tab(&mut self) {
+        self.active_tab = if self.active_tab == 0 {
+            self.tabs.len() - 1
+        } else {
+            self.active_tab - 1
+        };
+    }
+}
+
 static PANE_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq, Copy)]

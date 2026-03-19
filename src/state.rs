@@ -11,7 +11,7 @@ use crate::git::status::GitInfo;
 use crate::jump::db::{JumpDb, JumpEntry};
 use crate::message::Message;
 use crate::session::store::{self as session, Session};
-use crate::ui::{drive_menu, pane::PaneState};
+use crate::ui::{drive_menu, pane::TabPane};
 
 #[derive(Debug, Clone)]
 pub enum ClipboardOp {
@@ -40,7 +40,7 @@ pub enum DialogState {
 }
 
 pub struct App {
-    pub panes: pane_grid::State<PaneState>,
+    pub panes: pane_grid::State<TabPane>,
     pub active_pane: pane_grid::Pane,
     pub last_click: Option<(pane_grid::Pane, usize, Instant)>,
     pub jump_open: bool,
@@ -89,6 +89,9 @@ pub struct App {
     pub typeahead_buf: String,
     /// ディスク空き容量 (free, total)
     pub disk_info: Option<(u64, u64)>,
+    /// アドレスバー編集中のペインと入力値
+    pub address_editing: Option<pane_grid::Pane>,
+    pub address_value: String,
 }
 
 impl App {
@@ -100,9 +103,9 @@ impl App {
             .map(|s| (s.left_dir.clone(), s.right_dir.clone(), s.window_width, s.window_height))
             .unwrap_or_else(|| (home.clone(), home, 1280.0, 800.0));
 
-        let (mut panes, left_pane) = pane_grid::State::new(PaneState::new(left_dir));
+        let (mut panes, left_pane) = pane_grid::State::new(TabPane::new(left_dir));
         let _right = panes
-            .split(pane_grid::Axis::Vertical, left_pane, PaneState::new(right_dir))
+            .split(pane_grid::Axis::Vertical, left_pane, TabPane::new(right_dir))
             .map(|(p, _)| p);
 
         let jump_db = JumpDb::load();
@@ -164,6 +167,8 @@ impl App {
             typeahead_open: false,
             typeahead_buf: String::new(),
             disk_info: None,
+            address_editing: None,
+            address_value: String::new(),
         };
         let init_task = Task::batch([
             open_task.map(|_| Message::MainWindowOpened),
@@ -173,7 +178,7 @@ impl App {
     }
 
     pub fn save_session(&self) {
-        let dirs: Vec<PathBuf> = self.panes.iter().map(|(_, s)| s.current_dir.clone()).collect();
+        let dirs: Vec<PathBuf> = self.panes.iter().map(|(_, tp)| tp.active().current_dir.clone()).collect();
         let (w, h) = self.window_size;
         let session = if dirs.len() >= 2 {
             Session::new(dirs[0].clone(), dirs[1].clone())
@@ -206,6 +211,8 @@ impl App {
         self.recent_open = false;
         self.recent_selected = 0;
         self.recent_entries.clear();
+        self.address_editing = None;
+        self.address_value.clear();
     }
 
     pub(crate) fn set_error(&mut self, msg: impl Into<String>) {

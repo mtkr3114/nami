@@ -21,10 +21,10 @@ impl App {
     /// 非同期で両ペインの git 情報を取得する Task を返す（Pf2）
     pub(crate) fn load_git_task(&self) -> Task<Message> {
         let active = self.active_pane;
-        let active_dir = self.panes.get(active).map(|s| s.current_dir.clone());
+        let active_dir = self.panes.get(active).map(|tp| tp.active().current_dir.clone());
         let other_dir = self.panes.iter()
             .find(|(p, _)| **p != active)
-            .map(|(_, s)| s.current_dir.clone());
+            .map(|(_, tp)| tp.active().current_dir.clone());
 
         Task::perform(
             async move {
@@ -50,7 +50,8 @@ impl App {
 
     /// 指定ペインのディレクトリを同期で読み込み、エントリを直接適用する
     pub(crate) fn load_dir_sync(&mut self, pane: pane_grid::Pane) {
-        if let Some(state) = self.panes.get_mut(pane) {
+        if let Some(tp) = self.panes.get_mut(pane) {
+            let state = tp.active_mut();
             let path = state.current_dir.clone();
             let show_hidden = state.show_hidden;
             let entries = read_dir(&path, show_hidden);
@@ -67,9 +68,10 @@ impl App {
     }
 
     pub(crate) fn scroll_to_selected(&self) -> Task<Message> {
-        let Some(state) = self.panes.get(self.active_pane) else {
+        let Some(tp) = self.panes.get(self.active_pane) else {
             return Task::none();
         };
+        let state = tp.active();
         scrollable::snap_to(
             scrollable::Id::new(state.scroll_key.clone()),
             scrollable::RelativeOffset { x: 0.0, y: state.scroll_ratio() },
@@ -104,9 +106,10 @@ impl App {
         self.jump_db.save();
         self.save_session();
         self.clear_error();
-        let show_hidden = self.panes.get(self.active_pane).map(|s| s.show_hidden).unwrap_or(false);
+        let show_hidden = self.panes.get(self.active_pane).map(|tp| tp.active().show_hidden).unwrap_or(false);
         let entries = read_dir(&path, show_hidden);
-        if let Some(state) = self.panes.get_mut(self.active_pane) {
+        if let Some(tp) = self.panes.get_mut(self.active_pane) {
+            let state = tp.active_mut();
             state.begin_navigate(path);
             state.set_entries(entries);
         }
@@ -120,7 +123,8 @@ impl App {
     fn typeahead_jump(&mut self) {
         let query = self.typeahead_buf.to_lowercase();
         if query.is_empty() { return; }
-        if let Some(state) = self.panes.get_mut(self.active_pane) {
+        if let Some(tp) = self.panes.get_mut(self.active_pane) {
+            let state = tp.active_mut();
             if let Some(idx) = state.entries.iter().position(|e| e.name.to_lowercase().starts_with(&query)) {
                 state.selected = idx;
                 state.selected_indices.clear();
@@ -131,7 +135,7 @@ impl App {
 
     fn disk_fetch_task(&self) -> Task<Message> {
         let drive = self.panes.get(self.active_pane)
-            .and_then(|s| s.current_dir.components().next())
+            .and_then(|tp| tp.active().current_dir.components().next())
             .map(|c| c.as_os_str().to_string_lossy().to_string());
         if let Some(drive_str) = drive {
             Task::perform(
@@ -149,7 +153,8 @@ impl App {
     /// フィルタ中の上下移動
     fn move_filtered(&mut self, up: bool) {
         let filter = self.filter_value.to_lowercase();
-        let Some(state) = self.panes.get_mut(self.active_pane) else { return };
+        let Some(tp) = self.panes.get_mut(self.active_pane) else { return };
+        let state = tp.active_mut();
         let filtered: Vec<usize> = state
             .entries
             .iter()
@@ -170,7 +175,7 @@ impl App {
         self.panes
             .iter()
             .find(|(p, _)| **p != self.active_pane)
-            .map(|(_, s)| s.current_dir.clone())
+            .map(|(_, tp)| tp.active().current_dir.clone())
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -182,22 +187,22 @@ impl App {
             Message::MoveUp => {
                 if self.filter_open && !self.filter_value.is_empty() {
                     self.move_filtered(true);
-                } else if let Some(s) = self.panes.get_mut(self.active_pane) {
-                    s.move_up();
+                } else if let Some(tp) = self.panes.get_mut(self.active_pane) {
+                    tp.active_mut().move_up();
                 }
                 return self.scroll_to_selected();
             }
             Message::MoveDown => {
                 if self.filter_open && !self.filter_value.is_empty() {
                     self.move_filtered(false);
-                } else if let Some(s) = self.panes.get_mut(self.active_pane) {
-                    s.move_down();
+                } else if let Some(tp) = self.panes.get_mut(self.active_pane) {
+                    tp.active_mut().move_down();
                 }
                 return self.scroll_to_selected();
             }
             Message::EnterSelected => {
                 let action = self.panes.get(self.active_pane)
-                    .and_then(|s| s.selected_entry_path());
+                    .and_then(|tp| tp.active().selected_entry_path());
                 if let Some((path, is_dir)) = action {
                     if is_dir {
                         return self.navigate_active(path);
@@ -210,7 +215,7 @@ impl App {
             }
             Message::GoParent => {
                 let parent = self.panes.get(self.active_pane)
-                    .and_then(|s| s.current_dir.parent().map(|p| p.to_path_buf()));
+                    .and_then(|tp| tp.active().current_dir.parent().map(|p| p.to_path_buf()));
                 if let Some(parent) = parent {
                     return self.navigate_active(parent);
                 }
@@ -254,8 +259,8 @@ impl App {
                     .unwrap_or(false);
 
                 self.active_pane = pane;
-                if let Some(s) = self.panes.get_mut(pane) {
-                    s.selected = index;
+                if let Some(tp) = self.panes.get_mut(pane) {
+                    tp.active_mut().selected = index;
                 }
 
                 if is_double {
@@ -326,7 +331,7 @@ impl App {
                 self.path_input_value = self
                     .panes
                     .get(self.active_pane)
-                    .map(|s| s.current_dir.to_string_lossy().into_owned())
+                    .map(|tp| tp.active().current_dir.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 self.path_input_open = true;
                 return text_input::focus("path-input");
@@ -358,7 +363,8 @@ impl App {
             Message::FilterChanged(v) => {
                 self.filter_value = v;
                 let filter = self.filter_value.to_lowercase();
-                if let Some(state) = self.panes.get_mut(self.active_pane) {
+                if let Some(tp) = self.panes.get_mut(self.active_pane) {
+                    let state = tp.active_mut();
                     if let Some(first) = state.entries.iter().position(|e| {
                         e.name.to_lowercase().contains(&filter)
                     }) {
@@ -376,7 +382,8 @@ impl App {
             Message::FileOpRenameOpen => {
                 // ダイアログではなくファイル行のインライン入力に切り替え
                 let pane = self.active_pane;
-                if let Some(state) = self.panes.get(pane) {
+                if let Some(tp) = self.panes.get(pane) {
+                    let state = tp.active();
                     let idx = state.selected;
                     if let Some(entry) = state.entries.get(idx) {
                         let path = entry.path.clone();
@@ -412,7 +419,7 @@ impl App {
             Message::FileOpCopyToOther => {
                 if let Some(dst_dir) = self.other_pane_dir() {
                     let srcs = self.panes.get(self.active_pane)
-                        .map(|s| s.effective_paths())
+                        .map(|tp| tp.active().effective_paths())
                         .unwrap_or_default();
                     let conflicts = ops::check_conflicts(&srcs, &dst_dir);
                     if conflicts.is_empty() {
@@ -428,7 +435,7 @@ impl App {
             Message::FileOpMoveToOther => {
                 if let Some(dst_dir) = self.other_pane_dir() {
                     let srcs = self.panes.get(self.active_pane)
-                        .map(|s| s.effective_paths())
+                        .map(|tp| tp.active().effective_paths())
                         .unwrap_or_default();
                     let conflicts = ops::check_conflicts(&srcs, &dst_dir);
                     if conflicts.is_empty() {
@@ -463,7 +470,7 @@ impl App {
                 if let Some(DialogState::NewFolder { value }) = self.dialog.take() {
                     if !value.is_empty() {
                         let cur = self.panes.get(self.active_pane)
-                            .map(|s| s.current_dir.clone());
+                            .map(|tp| tp.active().current_dir.clone());
                         if let Some(dir) = cur {
                             if let Err(e) = std::fs::create_dir(dir.join(&value)) {
                                 self.set_error(format!("フォルダ作成に失敗: {}", e));
@@ -482,7 +489,8 @@ impl App {
 
             // ── ソート ──
             Message::SortCycle => {
-                if let Some(s) = self.panes.get_mut(self.active_pane) {
+                if let Some(tp) = self.panes.get_mut(self.active_pane) {
+                    let s = tp.active_mut();
                     s.sort_key = s.sort_key.next();
                     s.sort_asc = true;
                     s.apply_sort();
@@ -490,14 +498,16 @@ impl App {
                 }
             }
             Message::SortToggleDir => {
-                if let Some(s) = self.panes.get_mut(self.active_pane) {
+                if let Some(tp) = self.panes.get_mut(self.active_pane) {
+                    let s = tp.active_mut();
                     s.sort_asc = !s.sort_asc;
                     s.apply_sort();
                     s.selected = s.selected.min(s.entries.len().saturating_sub(1));
                 }
             }
             Message::SortByColumn(pane, key) => {
-                if let Some(s) = self.panes.get_mut(pane) {
+                if let Some(tp) = self.panes.get_mut(pane) {
+                    let s = tp.active_mut();
                     if s.sort_key == key {
                         s.sort_asc = !s.sort_asc;
                     } else {
@@ -511,8 +521,8 @@ impl App {
 
             // ── 隠しファイル ──
             Message::ToggleHidden => {
-                if let Some(s) = self.panes.get_mut(self.active_pane) {
-                    s.show_hidden = !s.show_hidden;
+                if let Some(tp) = self.panes.get_mut(self.active_pane) {
+                    tp.active_mut().show_hidden ^= true;
                 }
                 let pane = self.active_pane;
                 self.load_dir_sync(pane);
@@ -520,8 +530,8 @@ impl App {
 
             // ── 履歴ナビゲーション ──
             Message::GoBack => {
-                let navigated = if let Some(s) = self.panes.get_mut(self.active_pane) {
-                    s.begin_go_back()
+                let navigated = if let Some(tp) = self.panes.get_mut(self.active_pane) {
+                    tp.active_mut().begin_go_back()
                 } else {
                     false
                 };
@@ -533,8 +543,8 @@ impl App {
                 }
             }
             Message::GoForward => {
-                let navigated = if let Some(s) = self.panes.get_mut(self.active_pane) {
-                    s.begin_go_forward()
+                let navigated = if let Some(tp) = self.panes.get_mut(self.active_pane) {
+                    tp.active_mut().begin_go_forward()
                 } else {
                     false
                 };
@@ -557,47 +567,47 @@ impl App {
 
             // ── 複数選択 ──
             Message::MultiSelectToggle => {
-                if let Some(s) = self.panes.get_mut(self.active_pane) {
-                    s.toggle_selection();
+                if let Some(tp) = self.panes.get_mut(self.active_pane) {
+                    tp.active_mut().toggle_selection();
                 }
             }
             Message::MultiSelectRangeUp => {
-                if let Some(s) = self.panes.get_mut(self.active_pane) {
-                    s.range_select(false);
+                if let Some(tp) = self.panes.get_mut(self.active_pane) {
+                    tp.active_mut().range_select(false);
                 }
                 return self.scroll_to_selected();
             }
             Message::MultiSelectRangeDown => {
-                if let Some(s) = self.panes.get_mut(self.active_pane) {
-                    s.range_select(true);
+                if let Some(tp) = self.panes.get_mut(self.active_pane) {
+                    tp.active_mut().range_select(true);
                 }
                 return self.scroll_to_selected();
             }
             Message::MultiSelectAll => {
-                if let Some(s) = self.panes.get_mut(self.active_pane) {
-                    s.select_all();
+                if let Some(tp) = self.panes.get_mut(self.active_pane) {
+                    tp.active_mut().select_all();
                 }
             }
 
             // ── クリップボード ──
             Message::ClipboardCopy => {
-                if let Some(s) = self.panes.get(self.active_pane) {
-                    let paths = s.effective_paths();
+                if let Some(tp) = self.panes.get(self.active_pane) {
+                    let paths = tp.active().effective_paths();
                     if !paths.is_empty() {
                         self.clipboard = Some(ClipboardOp::Copy(paths));
                     }
                 }
             }
             Message::ClipboardCut => {
-                if let Some(s) = self.panes.get(self.active_pane) {
-                    let paths = s.effective_paths();
+                if let Some(tp) = self.panes.get(self.active_pane) {
+                    let paths = tp.active().effective_paths();
                     if !paths.is_empty() {
                         self.clipboard = Some(ClipboardOp::Cut(paths));
                     }
                 }
             }
             Message::ClipboardPaste => {
-                if let Some(dst) = self.panes.get(self.active_pane).map(|s| s.current_dir.clone()) {
+                if let Some(dst) = self.panes.get(self.active_pane).map(|tp| tp.active().current_dir.clone()) {
                     let clipboard_info = match &self.clipboard {
                         Some(ClipboardOp::Copy(paths)) => Some((paths.clone(), CopyMoveMode::PasteCopy)),
                         Some(ClipboardOp::Cut(paths)) => Some((paths.clone(), CopyMoveMode::PasteCut)),
@@ -620,8 +630,8 @@ impl App {
                 }
             }
             Message::CopyPathText => {
-                if let Some(s) = self.panes.get(self.active_pane) {
-                    let text = s.effective_paths()
+                if let Some(tp) = self.panes.get(self.active_pane) {
+                    let text = tp.active().effective_paths()
                         .iter()
                         .map(|p| p.to_string_lossy().into_owned())
                         .collect::<Vec<_>>()
@@ -635,7 +645,7 @@ impl App {
             // ── ゴミ箱送付 ──
             Message::TrashSelected => {
                 let paths = self.panes.get(self.active_pane)
-                    .map(|s| s.effective_paths())
+                    .map(|tp| tp.active().effective_paths())
                     .unwrap_or_default();
                 if !paths.is_empty() {
                     let mut first_err: Option<String> = None;
@@ -653,7 +663,7 @@ impl App {
 
             // ── ブックマーク ──
             Message::BookmarkToggle => {
-                if let Some(dir) = self.panes.get(self.active_pane).map(|s| s.current_dir.clone()) {
+                if let Some(dir) = self.panes.get(self.active_pane).map(|tp| tp.active().current_dir.clone()) {
                     self.bookmarks.toggle(&dir);
                     self.bookmarks.save();
                 }
@@ -666,7 +676,7 @@ impl App {
             // ── ターミナルをここで開く ──
             Message::OpenTerminal => {
                 let dir = self.panes.get(self.active_pane)
-                    .map(|s| s.current_dir.to_string_lossy().into_owned())
+                    .map(|tp| tp.active().current_dir.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 if std::process::Command::new("wt")
                     .args(["-d", &dir])
@@ -694,7 +704,7 @@ impl App {
                 if let Some(DialogState::NewFile { value }) = self.dialog.take() {
                     if !value.is_empty() {
                         let cur = self.panes.get(self.active_pane)
-                            .map(|s| s.current_dir.clone());
+                            .map(|tp| tp.active().current_dir.clone());
                         if let Some(dir) = cur {
                             if let Err(e) = std::fs::File::create(dir.join(&value)) {
                                 self.set_error(format!("ファイル作成に失敗: {}", e));
@@ -710,7 +720,7 @@ impl App {
             // ── ファイルプロパティ（Windows ネイティブダイアログ）──
             Message::FilePropertiesOpen => {
                 if let Some(entry) = self.panes.get(self.active_pane)
-                    .and_then(|s| s.entries.get(s.selected))
+                    .and_then(|tp| { let s = tp.active(); s.entries.get(s.selected) })
                 {
                     let parent = entry.path.parent()
                         .map(|p| p.to_string_lossy().into_owned())
@@ -768,7 +778,8 @@ impl App {
 
             // ── テキストプレビュー (P) ──
             Message::FilePreviewOpen => {
-                if let Some(state) = self.panes.get(self.active_pane) {
+                if let Some(tp) = self.panes.get(self.active_pane) {
+                    let state = tp.active();
                     if let Some(entry) = state.entries.get(state.selected) {
                         if !entry.is_dir {
                             let path = entry.path.clone();
@@ -806,7 +817,7 @@ impl App {
                     self.search_results.clear();
                 } else {
                     let dir = self.panes.get(self.active_pane)
-                        .map(|s| s.current_dir.clone())
+                        .map(|tp| tp.active().current_dir.clone())
                         .unwrap_or_default();
                     self.search_results = ops::search_files(&dir, &self.search_query, 200);
                 }
@@ -831,7 +842,8 @@ impl App {
                     self.close_overlays();
                     let task = self.navigate_active(target);
                     if let Some(name) = file_name {
-                        if let Some(state) = self.panes.get_mut(self.active_pane) {
+                        if let Some(tp) = self.panes.get_mut(self.active_pane) {
+                            let state = tp.active_mut();
                             if let Some(idx) = state.entries.iter().position(|e| {
                                 e.path.file_name() == Some(name.as_os_str())
                             }) {
@@ -845,7 +857,8 @@ impl App {
 
             // ── zip 圧縮・解凍（F10）──
             Message::ZipCompress => {
-                let Some(state) = self.panes.get(self.active_pane) else { return Task::none(); };
+                let Some(tp) = self.panes.get(self.active_pane) else { return Task::none(); };
+                let state = tp.active();
                 let dst_dir = state.current_dir.clone();
                 let paths = state.effective_paths();
                 if paths.is_empty() { return Task::none(); }
@@ -885,8 +898,8 @@ impl App {
                 );
             }
             Message::ZipExtract => {
-                let Some(state) = self.panes.get(self.active_pane) else { return Task::none(); };
-                let entry = state.entries.get(state.selected).cloned();
+                let Some(tp) = self.panes.get(self.active_pane) else { return Task::none(); };
+                let entry = tp.active().entries.get(tp.active().selected).cloned();
                 let Some(entry) = entry else { return Task::none(); };
                 let base_name = entry.path.file_stem()
                     .map(|s| s.to_string_lossy().into_owned())
@@ -964,8 +977,8 @@ impl App {
             Message::ContextMenuOpen(pane, file_idx) => {
                 self.active_pane = pane;
                 if let Some(idx) = file_idx {
-                    if let Some(s) = self.panes.get_mut(pane) {
-                        s.selected = idx;
+                    if let Some(tp) = self.panes.get_mut(pane) {
+                        tp.active_mut().selected = idx;
                     }
                 }
                 self.context_menu = Some((pane, file_idx));
@@ -982,7 +995,7 @@ impl App {
                 let has_file = file_idx.is_some();
                 let has_clipboard = self.clipboard.is_some();
                 let is_zip = file_idx
-                    .and_then(|i| self.panes.get(ctx_pane)?.entries.get(i))
+                    .and_then(|i| self.panes.get(ctx_pane)?.active().entries.get(i))
                     .map(|e| e.name.to_lowercase().ends_with(".zip"))
                     .unwrap_or(false);
 
@@ -1035,8 +1048,8 @@ impl App {
             }
             Message::MainWindowOpened => {
                 // 起動時にディスク空き容量を取得
-                if let Some(state) = self.panes.get(self.active_pane) {
-                    let drive = state.current_dir.components().next()
+                if let Some(tp) = self.panes.get(self.active_pane) {
+                    let drive = tp.active().current_dir.components().next()
                         .map(|c| c.as_os_str().to_string_lossy().to_string());
                     if let Some(drive_str) = drive {
                         return Task::perform(
@@ -1059,18 +1072,91 @@ impl App {
 
             Message::PaneMirror => {
                 let dir = self.panes.get(self.active_pane)
-                    .map(|s| s.current_dir.clone());
+                    .map(|tp| tp.active().current_dir.clone());
                 if let Some(dir) = dir {
                     let other = self.panes.iter()
                         .find(|(p, _)| **p != self.active_pane)
                         .map(|(p, _)| *p);
                     if let Some(pane) = other {
-                        if let Some(state) = self.panes.get_mut(pane) {
-                            state.begin_navigate(dir.clone());
+                        if let Some(tp) = self.panes.get_mut(pane) {
+                            tp.active_mut().begin_navigate(dir.clone());
                         }
                         self.load_dir_sync(pane);
                     }
                 }
+            }
+
+            // ── タブ操作 (F17) ──
+            Message::NewTab(pane) => {
+                if let Some(tp) = self.panes.get_mut(pane) {
+                    let dir = tp.active().current_dir.clone();
+                    tp.new_tab(dir);
+                }
+                let pane = self.active_pane;
+                self.load_dir_sync(pane);
+                return Task::batch([self.load_git_task(), self.scroll_to_selected()]);
+            }
+            Message::CloseTab(pane) => {
+                if let Some(tp) = self.panes.get_mut(pane) {
+                    tp.close_tab();
+                }
+                let pane = self.active_pane;
+                self.load_dir_sync(pane);
+                return Task::batch([self.load_git_task(), self.scroll_to_selected()]);
+            }
+            Message::SwitchTab(pane, idx) => {
+                if let Some(tp) = self.panes.get_mut(pane) {
+                    tp.switch_tab(idx);
+                }
+                self.active_pane = pane;
+                let pane = self.active_pane;
+                self.load_dir_sync(pane);
+                return Task::batch([self.load_git_task(), self.scroll_to_selected()]);
+            }
+            Message::NextTab => {
+                if let Some(tp) = self.panes.get_mut(self.active_pane) {
+                    tp.next_tab();
+                }
+                let pane = self.active_pane;
+                self.load_dir_sync(pane);
+                return Task::batch([self.load_git_task(), self.scroll_to_selected()]);
+            }
+            Message::PrevTab => {
+                if let Some(tp) = self.panes.get_mut(self.active_pane) {
+                    tp.prev_tab();
+                }
+                let pane = self.active_pane;
+                self.load_dir_sync(pane);
+                return Task::batch([self.load_git_task(), self.scroll_to_selected()]);
+            }
+
+            // ── アドレスバー (F18) ──
+            Message::AddressBarClick(pane) => {
+                self.active_pane = pane;
+                let val = self.panes.get(pane)
+                    .map(|tp| tp.active().current_dir.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                self.address_editing = Some(pane);
+                self.address_value = val;
+                return text_input::focus("address-bar-input");
+            }
+            Message::AddressBarChanged(v) => {
+                self.address_value = v;
+            }
+            Message::AddressBarConfirm => {
+                if let Some(_pane) = self.address_editing.take() {
+                    let path = PathBuf::from(&self.address_value);
+                    self.address_value.clear();
+                    if path.is_dir() {
+                        return self.navigate_active(path);
+                    } else {
+                        self.set_error(format!("パスが存在しません: {}", path.display()));
+                    }
+                }
+            }
+            Message::AddressBarCancel => {
+                self.address_editing = None;
+                self.address_value.clear();
             }
 
             Message::TypeAheadOpen => {
@@ -1112,7 +1198,8 @@ impl App {
 
             // ── 非同期ロード完了（Pf1/Pf2）──
             Message::DirLoaded(pane, dir, entries) => {
-                if let Some(state) = self.panes.get_mut(pane) {
+                if let Some(tp) = self.panes.get_mut(pane) {
+                    let state = tp.active_mut();
                     if state.current_dir == dir {
                         state.set_entries(entries);
                     }
@@ -1166,6 +1253,15 @@ pub(crate) fn on_key(key: Key, modifiers: Modifiers, app: &App) -> Option<Messag
     if app.inline_rename.is_some() {
         return match key {
             Key::Named(Named::Escape) => Some(Message::FileOpDialogClose),
+            _ => None,
+        };
+    }
+
+    // アドレスバー編集中: Enter/Esc のみ処理（他はtext_inputが受け取る）
+    if app.address_editing.is_some() {
+        return match key {
+            Key::Named(Named::Enter) => Some(Message::AddressBarConfirm),
+            Key::Named(Named::Escape) => Some(Message::AddressBarCancel),
             _ => None,
         };
     }
@@ -1331,6 +1427,14 @@ pub(crate) fn on_key(key: Key, modifiers: Modifiers, app: &App) -> Option<Messag
         Key::Character(ref c) if c == "b" && modifiers.control() => Some(Message::BookmarkToggle),
         Key::Named(Named::F9) => Some(Message::TypeAheadOpen),
         Key::Character(ref c) if c == "m" && modifiers.control() => Some(Message::PaneMirror),
+        Key::Character(ref c) if c == "n" && modifiers.control() => {
+            Some(Message::NewTab(app.active_pane))
+        }
+        Key::Character(ref c) if c == "w" && modifiers.control() => {
+            Some(Message::CloseTab(app.active_pane))
+        }
+        Key::Named(Named::Tab) if modifiers.control() && modifiers.shift() => Some(Message::PrevTab),
+        Key::Named(Named::Tab) if modifiers.control() => Some(Message::NextTab),
         _ => None,
     }
 }

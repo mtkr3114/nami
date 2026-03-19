@@ -4,14 +4,15 @@ use iced::{
     event,
     keyboard::{Event as KeyEvent},
     mouse::Event as MouseEvent,
-    widget::{column, container, pane_grid, row, text},
-    Color, Element, Event, Length, Subscription,
+    widget::{button, column, container, pane_grid, row, text, text_input},
+    Background, Border, Color, Element, Event, Length, Subscription,
     window,
 };
 
 use crate::fs::watch_sub;
 use crate::message::Message;
 use crate::state::{App, ClipboardOp};
+use crate::ui::pane::TabPane;
 use crate::ui::{context_menu, dialog, drive_menu, file_list, filter_bar, help, jump_bar, path_input, preview, recent, search_bar, sidebar, status_bar, title_bar};
 
 fn event_listener(
@@ -48,15 +49,99 @@ impl App {
         self.view_main()
     }
 
+    fn tab_bar<'a>(&self, tab_pane: &'a TabPane, pane: iced::widget::pane_grid::Pane) -> Element<'a, Message> {
+        let is_active_pane = pane == self.active_pane;
+        let mut tabs: Vec<Element<Message>> = tab_pane.tabs.iter().enumerate().map(|(i, ps)| {
+            let label = ps.current_dir.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| ps.current_dir.to_string_lossy().into_owned());
+            let is_active_tab = i == tab_pane.active_tab && is_active_pane;
+            let bg = if is_active_tab {
+                Color::from_rgb(0.20, 0.20, 0.28)
+            } else {
+                Color::from_rgb(0.12, 0.12, 0.16)
+            };
+            let fg = if is_active_tab { Color::WHITE } else { Color::from_rgb(0.6, 0.6, 0.65) };
+            button(text(label).size(12).color(fg))
+                .on_press(Message::SwitchTab(pane, i))
+                .padding([3, 10])
+                .style(move |_t, _s| button::Style {
+                    background: Some(Background::Color(bg)),
+                    border: Border { color: Color::from_rgb(0.3, 0.3, 0.4), width: 1.0, radius: 0.0.into() },
+                    ..Default::default()
+                })
+                .into()
+        }).collect();
+        // 新規タブボタン
+        tabs.push(
+            button(text("+").size(12).color(Color::from_rgb(0.5, 0.8, 0.5)))
+                .on_press(Message::NewTab(pane))
+                .padding([3, 8])
+                .style(|_t, _s| button::Style {
+                    background: Some(Background::Color(Color::from_rgb(0.10, 0.14, 0.10))),
+                    border: Border { color: Color::from_rgb(0.2, 0.4, 0.2), width: 1.0, radius: 0.0.into() },
+                    ..Default::default()
+                })
+                .into()
+        );
+        // タブが2枚以上なら閉じるボタン
+        if tab_pane.tabs.len() > 1 {
+            tabs.push(
+                button(text("×").size(12).color(Color::from_rgb(0.8, 0.4, 0.4)))
+                    .on_press(Message::CloseTab(pane))
+                    .padding([3, 8])
+                    .style(|_t, _s| button::Style {
+                        background: Some(Background::Color(Color::from_rgb(0.16, 0.10, 0.10))),
+                        border: Border { color: Color::from_rgb(0.4, 0.2, 0.2), width: 1.0, radius: 0.0.into() },
+                        ..Default::default()
+                    })
+                    .into()
+            );
+        }
+        row(tabs).into()
+    }
+
+    fn address_bar<'a>(&self, tab_pane: &'a TabPane, pane: iced::widget::pane_grid::Pane) -> Element<'a, Message> {
+        if self.address_editing == Some(pane) {
+            text_input("パスを入力...", &self.address_value)
+                .id("address-bar-input")
+                .on_input(Message::AddressBarChanged)
+                .on_submit(Message::AddressBarConfirm)
+                .padding([4, 8])
+                .size(12)
+                .style(|_t, _s| text_input::Style {
+                    background: Background::Color(Color::from_rgb(0.08, 0.12, 0.18)),
+                    border: Border { color: Color::from_rgb(0.3, 0.5, 0.8), width: 1.0, radius: 0.0.into() },
+                    icon: Color::WHITE,
+                    placeholder: Color::from_rgb(0.4, 0.4, 0.5),
+                    value: Color::WHITE,
+                    selection: Color::from_rgb(0.2, 0.4, 0.7),
+                })
+                .into()
+        } else {
+            let dir_str = tab_pane.active().current_dir.to_string_lossy().into_owned();
+            button(text(dir_str).size(12).color(Color::from_rgb(0.7, 0.85, 1.0)))
+                .on_press(Message::AddressBarClick(pane))
+                .padding([4, 8])
+                .width(Length::Fill)
+                .style(|_t, _s| button::Style {
+                    background: Some(Background::Color(Color::from_rgb(0.08, 0.10, 0.14))),
+                    border: Border { color: Color::from_rgb(0.2, 0.25, 0.35), width: 1.0, radius: 0.0.into() },
+                    ..Default::default()
+                })
+                .into()
+        }
+    }
+
     fn view_main(&self) -> Element<'_, Message> {
-        let active_dir_path = self.panes.get(self.active_pane).map(|s| s.current_dir.as_path());
+        let active_dir_path = self.panes.get(self.active_pane).map(|tp| tp.active().current_dir.as_path());
         let side = sidebar::view(active_dir_path, &self.bookmarks.entries);
 
         let main_row = if self.single_pane {
             // シングルペイン: アクティブペインのみ表示
             let pane = self.active_pane;
-            if let Some(state) = self.panes.get(pane) {
-                let dir_str = state.current_dir.to_string_lossy().into_owned();
+            if let Some(tab_pane) = self.panes.get(pane) {
+                let state = tab_pane.active();
                 let filter = if self.filter_open { Some(self.filter_value.as_str()) } else { None };
                 let cut_paths: &[PathBuf] = match &self.clipboard {
                     Some(ClipboardOp::Cut(paths)) => paths.as_slice(),
@@ -65,15 +150,9 @@ impl App {
                 let inline_rename = self.inline_rename.as_ref()
                     .filter(|(p, _, _, _)| *p == pane)
                     .map(|(_, idx, _, val)| (*idx, val.as_str()));
-                let pane_title = container(text(dir_str).size(12).color(Color::WHITE))
-                    .padding([4, 8])
-                    .width(Length::Fill)
-                    .style(|_| container::Style {
-                        background: Some(iced::Background::Color(Color::from_rgb(0.15, 0.15, 0.15))),
-                        ..Default::default()
-                    });
                 let content = column![
-                    pane_title,
+                    self.tab_bar(tab_pane, pane),
+                    self.address_bar(tab_pane, pane),
                     file_list::view(state, true, pane, self.git_info.as_ref(), filter, cut_paths, inline_rename),
                 ].height(Length::Fill);
                 row![side, content].height(Length::Fill)
@@ -82,10 +161,9 @@ impl App {
             }
         } else {
             // デュアルペイン
-            let grid = pane_grid(&self.panes, |pane, state, _maximized| {
+            let grid = pane_grid(&self.panes, |pane, tab_pane, _maximized| {
                 let is_active = pane == self.active_pane;
-                let dir_str = state.current_dir.to_string_lossy().into_owned();
-                let title_bar = pane_grid::TitleBar::new(text(dir_str).size(12)).padding(6);
+                let state = tab_pane.active();
                 let git = if is_active { self.git_info.as_ref() } else { self.other_git_info.as_ref() };
                 let filter = if is_active && self.filter_open { Some(self.filter_value.as_str()) } else { None };
                 let cut_paths: &[PathBuf] = match &self.clipboard {
@@ -95,8 +173,14 @@ impl App {
                 let inline_rename = self.inline_rename.as_ref()
                     .filter(|(p, _, _, _)| *p == pane)
                     .map(|(_, idx, _, val)| (*idx, val.as_str()));
-                pane_grid::Content::new(file_list::view(state, is_active, pane, git, filter, cut_paths, inline_rename))
-                    .title_bar(title_bar)
+                let tab_bar = self.tab_bar(tab_pane, pane);
+                let addr_bar = self.address_bar(tab_pane, pane);
+                let content = column![
+                    addr_bar,
+                    file_list::view(state, is_active, pane, git, filter, cut_paths, inline_rename),
+                ].height(Length::Fill);
+                let title_bar = pane_grid::TitleBar::new(tab_bar).padding(0);
+                pane_grid::Content::new(content).title_bar(title_bar)
             })
             .on_click(Message::PaneClicked)
             .on_resize(10, Message::PaneResized);
@@ -117,7 +201,8 @@ impl App {
         }
         if self.filter_open {
             let (hit, total) = self.panes.get(self.active_pane)
-                .map(|s| {
+                .map(|tp| {
+                    let s = tp.active();
                     let total = s.entries.len();
                     let hit = if self.filter_value.is_empty() {
                         total
@@ -152,7 +237,7 @@ impl App {
 
     pub fn subscription(&self) -> Subscription<Message> {
         let dirs: Vec<PathBuf> = self.panes.iter()
-            .map(|(_, s)| s.current_dir.clone())
+            .map(|(_, tp)| tp.active().current_dir.clone())
             .collect();
         Subscription::batch([
             event::listen_with(event_listener),

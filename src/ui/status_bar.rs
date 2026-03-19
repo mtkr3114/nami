@@ -26,13 +26,14 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let active_dir = app
         .panes
         .get(app.active_pane)
-        .map(|s| s.current_dir.to_string_lossy().into_owned())
+        .map(|tp| tp.active().current_dir.to_string_lossy().into_owned())
         .unwrap_or_default();
 
     let (item_count, sort_key, sort_asc, show_hidden, selection_str) = app
         .panes
         .get(app.active_pane)
-        .map(|s| {
+        .map(|tp| {
+            let s = tp.active();
             let sel = if !s.selected_indices.is_empty() {
                 let total_bytes: u64 = s.selected_indices.iter()
                     .filter_map(|&i| s.entries.get(i))

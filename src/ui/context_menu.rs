@@ -15,7 +15,7 @@ pub fn view_popup(app: &App) -> Element<'_, Message> {
     let has_file = file_idx.is_some();
     let has_clipboard = app.clipboard.is_some();
     let is_zip = file_idx
-        .and_then(|i| app.panes.get(pane)?.entries.get(i))
+        .and_then(|i| app.panes.get(pane)?.active().entries.get(i))
         .map(|e| e.name.to_lowercase().ends_with(".zip"))
         .unwrap_or(false);
 

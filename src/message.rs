@@ -164,6 +164,19 @@ pub enum Message {
     TypeAhead(String),
     TypeAheadBackspace,
 
+    // タブ操作 (F17)
+    NewTab(pane_grid::Pane),
+    CloseTab(pane_grid::Pane),
+    SwitchTab(pane_grid::Pane, usize),
+    NextTab,
+    PrevTab,
+
+    // アドレスバー (F18)
+    AddressBarClick(pane_grid::Pane),
+    AddressBarChanged(String),
+    AddressBarConfirm,
+    AddressBarCancel,
+
     // ディスク空き容量 (F16)
     DiskInfoLoaded(u64, u64),  // (free, total)
 }
