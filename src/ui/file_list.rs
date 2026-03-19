@@ -82,7 +82,8 @@ pub fn view<'a>(
             let is_cursor = is_active && i == state.selected;
             let is_multi = is_active && state.selected_indices.contains(&i);
             let is_cut = cut_paths.contains(&entry.path);
-            let prefix = if entry.is_dir { "▶ " } else { file_icon(&entry.name) };
+            let is_symlink = entry.symlink_target.is_some();
+            let prefix = if entry.is_dir { if is_symlink { "▷ " } else { "▶ " } } else { file_icon(&entry.name) };
 
             let base_text_color = if entry.is_dir {
                 Color::from_rgb(0.53, 0.81, 1.0)
@@ -164,8 +165,15 @@ pub fn view<'a>(
                 .width(Length::Fill)
                 .into()
             } else {
+                let sym_suffix: Element<Message> = if let Some(target) = &entry.symlink_target {
+                    let target_str = format!(" → {}", target.display());
+                    text(target_str).size(11).color(Color::from_rgb(0.5, 0.5, 0.55)).into()
+                } else {
+                    text("").into()
+                };
                 row![
                     text(format!("{}{}", prefix, entry.name)).size(14).color(text_color),
+                    sym_suffix,
                     git_text,
                 ]
                 .width(Length::Fill)

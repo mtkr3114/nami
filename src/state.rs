@@ -85,6 +85,12 @@ pub struct App {
     pub recent_entries: Vec<String>,  // RecentOpen 時に一度だけ計算してキャッシュ
     /// シングル/デュアルペイン切り替え
     pub single_pane: bool,
+    /// タイプ・アヘッド選択
+    pub typeahead_open: bool,
+    pub typeahead_buf: String,
+    pub typeahead_last: Option<std::time::Instant>,
+    /// ディスク空き容量 (free, total)
+    pub disk_info: Option<(u64, u64)>,
 }
 
 impl App {
@@ -157,6 +163,10 @@ impl App {
             recent_selected: 0,
             recent_entries: Vec::new(),
             single_pane: false,
+            typeahead_open: false,
+            typeahead_buf: String::new(),
+            typeahead_last: None,
+            disk_info: None,
         };
         let init_task = Task::batch([
             open_task.map(|_| Message::MainWindowOpened),

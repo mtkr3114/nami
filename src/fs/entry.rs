@@ -10,6 +10,7 @@ pub struct FileEntry {
     pub is_dir: bool,
     pub size: u64,
     pub modified: Option<SystemTime>,
+    pub symlink_target: Option<PathBuf>,
 }
 
 pub fn read_dir(path: &Path, show_hidden: bool) -> Vec<FileEntry> {
@@ -23,10 +24,14 @@ pub fn read_dir(path: &Path, show_hidden: bool) -> Vec<FileEntry> {
                     return None;
                 }
                 let path = e.path();
-                let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
-                let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
-                let modified = meta.as_ref().and_then(|m| m.modified().ok());
-                Some(FileEntry { name, path, is_dir, size, modified })
+                let sym_meta = e.metadata().ok(); // follows symlinks
+                let raw_meta = path.symlink_metadata().ok(); // does not follow
+                let is_symlink = raw_meta.as_ref().map(|m| m.file_type().is_symlink()).unwrap_or(false);
+                let symlink_target = if is_symlink { std::fs::read_link(&path).ok() } else { None };
+                let is_dir = sym_meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+                let size = sym_meta.as_ref().map(|m| m.len()).unwrap_or(0);
+                let modified = sym_meta.as_ref().and_then(|m| m.modified().ok());
+                Some(FileEntry { name, path, is_dir, size, modified, symlink_target })
             })
             .collect::<Vec<_>>(),
         Err(_) => vec![],

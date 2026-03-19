@@ -113,7 +113,25 @@ impl App {
         Task::batch([
             self.load_git_task(),
             self.scroll_to_selected(),
+            self.disk_fetch_task(),
         ])
+    }
+
+    fn disk_fetch_task(&self) -> Task<Message> {
+        let drive = self.panes.get(self.active_pane)
+            .and_then(|s| s.current_dir.components().next())
+            .map(|c| c.as_os_str().to_string_lossy().to_string());
+        if let Some(drive_str) = drive {
+            Task::perform(
+                async move { fetch_disk_info(&drive_str) },
+                |r| match r {
+                    Some((free, total)) => Message::DiskInfoLoaded(free, total),
+                    None => Message::DiskInfoLoaded(0, 0),
+                },
+            )
+        } else {
+            Task::none()
+        }
     }
 
     /// フィルタ中の上下移動
@@ -233,10 +251,6 @@ impl App {
                     return self.update(Message::EnterSelected);
                 }
                 self.last_click = Some((pane, index, now));
-            }
-
-            Message::Tick => {
-                self.refresh_sync(); return self.load_git_task();
             }
 
             Message::RawKeyPress(key, modifiers) => {
@@ -535,7 +549,7 @@ impl App {
                     self.save_session();
                     let pane = self.active_pane;
                     self.load_dir_sync(pane);
-                    return Task::batch([self.load_git_task(), self.scroll_to_selected()]);
+                    return Task::batch([self.load_git_task(), self.scroll_to_selected(), self.disk_fetch_task()]);
                 }
             }
             Message::GoForward => {
@@ -548,7 +562,7 @@ impl App {
                     self.save_session();
                     let pane = self.active_pane;
                     self.load_dir_sync(pane);
-                    return Task::batch([self.load_git_task(), self.scroll_to_selected()]);
+                    return Task::batch([self.load_git_task(), self.scroll_to_selected(), self.disk_fetch_task()]);
                 }
             }
 
@@ -1040,7 +1054,20 @@ impl App {
                 self.context_menu = None;
             }
             Message::MainWindowOpened => {
-                // no-op: 起動時の window::open Task 完了通知
+                // 起動時にディスク空き容量を取得
+                if let Some(state) = self.panes.get(self.active_pane) {
+                    let drive = state.current_dir.components().next()
+                        .map(|c| c.as_os_str().to_string_lossy().to_string());
+                    if let Some(drive_str) = drive {
+                        return Task::perform(
+                            async move { fetch_disk_info(&drive_str) },
+                            |r| match r {
+                                Some((free, total)) => Message::DiskInfoLoaded(free, total),
+                                None => Message::DiskInfoLoaded(0, 0),
+                            },
+                        );
+                    }
+                }
             }
             Message::AppQuit => {
                 std::process::exit(0);
@@ -1048,6 +1075,61 @@ impl App {
 
             Message::ToggleSinglePane => {
                 self.single_pane = !self.single_pane;
+            }
+
+            Message::PaneMirror => {
+                let dir = self.panes.get(self.active_pane)
+                    .map(|s| s.current_dir.clone());
+                if let Some(dir) = dir {
+                    let other = self.panes.iter()
+                        .find(|(p, _)| **p != self.active_pane)
+                        .map(|(p, _)| *p);
+                    if let Some(pane) = other {
+                        if let Some(state) = self.panes.get_mut(pane) {
+                            state.begin_navigate(dir.clone());
+                        }
+                        self.load_dir_sync(pane);
+                    }
+                }
+            }
+
+            Message::TypeAheadOpen => {
+                self.typeahead_open = true;
+                self.typeahead_buf.clear();
+                self.typeahead_last = None;
+            }
+
+            Message::TypeAheadClose => {
+                self.typeahead_open = false;
+                self.typeahead_buf.clear();
+            }
+
+            Message::TypeAhead(ch) => {
+                let now = std::time::Instant::now();
+                let reset = self.typeahead_last
+                    .map(|t| now.duration_since(t).as_millis() > 800)
+                    .unwrap_or(true);
+                if reset {
+                    self.typeahead_buf.clear();
+                }
+                self.typeahead_buf.push_str(&ch);
+                self.typeahead_last = Some(now);
+
+                let query = self.typeahead_buf.to_lowercase();
+                if let Some(state) = self.panes.get_mut(self.active_pane) {
+                    let len = state.entries.len();
+                    if len == 0 { return Task::none(); }
+                    let start = state.selected;
+                    for i in 1..=len {
+                        let idx = (start + i) % len;
+                        if state.entries[idx].name.to_lowercase().starts_with(&query) {
+                            state.selected = idx;
+                            state.selected_indices.clear();
+                            state.scroll_key = state.entries[idx].name.clone();
+                            break;
+                        }
+                    }
+                }
             }
 
             Message::TitleBarDrag => {
@@ -1076,7 +1158,24 @@ impl App {
                     }
                 }
                 if pane == self.active_pane {
+                    let drive = dir.components().next()
+                        .map(|c| c.as_os_str().to_string_lossy().to_string());
+                    if let Some(drive_str) = drive {
+                        let task = Task::perform(
+                            async move { fetch_disk_info(&drive_str) },
+                            |r| match r {
+                                Some((free, total)) => Message::DiskInfoLoaded(free, total),
+                                None => Message::DiskInfoLoaded(0, 0),
+                            },
+                        );
+                        return Task::batch([self.scroll_to_selected(), task]);
+                    }
                     return self.scroll_to_selected();
+                }
+            }
+            Message::DiskInfoLoaded(free, total) => {
+                if total > 0 {
+                    self.disk_info = Some((free, total));
                 }
             }
             Message::GitLoaded(active_git, other_git) => {
@@ -1084,13 +1183,6 @@ impl App {
                 self.other_git_info = other_git;
             }
 
-            // ── エラー通知 ──
-            Message::ShowError(msg) => {
-                self.last_error = Some(msg);
-            }
-            Message::ErrorClear => {
-                self.last_error = None;
-            }
         }
         Task::none()
     }
@@ -1165,6 +1257,18 @@ pub(crate) fn on_key(key: Key, modifiers: Modifiers, app: &App) -> Option<Messag
         return match &key {
             Key::Named(Named::Escape) => Some(Message::FilePreviewClose),
             Key::Character(c) if c == "p" => Some(Message::FilePreviewClose),
+            _ => None,
+        };
+    }
+
+    // タイプ・アヘッドモード中: 文字キーでジャンプ、Esc/` で終了
+    if app.typeahead_open {
+        return match &key {
+            Key::Named(Named::Escape) => Some(Message::TypeAheadClose),
+            Key::Named(Named::F9) => Some(Message::TypeAheadClose),
+            Key::Character(c) if !modifiers.control() && !modifiers.alt() => {
+                Some(Message::TypeAhead(c.to_string()))
+            }
             _ => None,
         };
     }
@@ -1261,6 +1365,26 @@ pub(crate) fn on_key(key: Key, modifiers: Modifiers, app: &App) -> Option<Messag
         Key::Character(ref c) if c == "v" && modifiers.control() => Some(Message::ClipboardPaste),
         Key::Character(ref c) if c == "t" && modifiers.control() => Some(Message::OpenTerminal),
         Key::Character(ref c) if c == "b" && modifiers.control() => Some(Message::BookmarkToggle),
+        Key::Named(Named::F9) => Some(Message::TypeAheadOpen),
+        Key::Character(ref c) if c == "m" && modifiers.control() => Some(Message::PaneMirror),
         _ => None,
     }
+}
+
+fn fetch_disk_info(drive: &str) -> Option<(u64, u64)> {
+    let letter = drive.trim_end_matches([':', '\\', '/']);
+    let script = format!(
+        "$d=[System.IO.DriveInfo]::new('{}');\"$($d.AvailableFreeSpace),$($d.TotalSize)\"",
+        letter
+    );
+    let out = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .ok()?;
+    let s = String::from_utf8_lossy(&out.stdout);
+    let s = s.trim();
+    let mut parts = s.split(',');
+    let free: u64 = parts.next()?.trim().parse().ok()?;
+    let total: u64 = parts.next()?.trim().parse().ok()?;
+    Some((free, total))
 }

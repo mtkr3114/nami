@@ -140,14 +140,6 @@ pub enum Message {
     // 生キーイベント（subscriptionでstateを渡せないためupdateで振り分け）
     RawKeyPress(Key, Modifiers),
 
-    // エラー通知
-    ShowError(String),
-    ErrorClear,
-
-    // 定期タイマー（将来のwatcher統合用）
-    #[allow(dead_code)]
-    Tick,
-
     // 非同期ロード完了
     DirLoaded(pane_grid::Pane, PathBuf, Vec<FileEntry>),
     GitLoaded(Option<GitInfo>, Option<GitInfo>),
@@ -168,4 +160,11 @@ pub enum Message {
     WindowMinimize,
     WindowToggleMaximize,
     ToggleSinglePane,
+    PaneMirror,
+    TypeAheadOpen,
+    TypeAheadClose,
+    TypeAhead(String),
+
+    // ディスク空き容量 (F16)
+    DiskInfoLoaded(u64, u64),  // (free, total)
 }

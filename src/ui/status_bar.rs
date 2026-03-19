@@ -56,8 +56,13 @@ pub fn view(app: &App) -> Element<'_, Message> {
     let sort_str = format!("  {}{}  ", sort_arrow, sort_key.label());
 
     let hidden_str = if show_hidden { "  [隠:表示]" } else { "" };
-    let hint = "↑↓:移動  Enter:開く  BS:親へ  Tab:切替  F2:名前変更  F5:コピー  F6:移動  F7:新規フォルダ  F8:削除  Ctrl+J:Jump  Ctrl+S:ソート  Ctrl+H:隠しファイル";
-    let info = format!("{}{}{}{}{}  [{} items]  {}", active_dir, branch_str, sort_str, hidden_str, selection_str, item_count, hint);
+    let disk_str = app.disk_info
+        .map(|(free, total)| format!("  空き:{}/{}", format_size(free), format_size(total)))
+        .unwrap_or_default();
+    // 1行目: パス・状態情報
+    let line1 = format!("{}{}{}{}{}{}  [{} items]", active_dir, branch_str, sort_str, hidden_str, selection_str, disk_str, item_count);
+    // 2行目: キーヒント
+    let hint = "↑↓:移動  Enter:開く  BS:親へ  Tab:切替  F2:名前変更  F5:コピー  F6:移動  F7:新規フォルダ  F8:削除  Ctrl+J:Jump  Ctrl+S:ソート  Ctrl+H:隠しファイル  ?:ヘルプ";
 
     let mut rows: Vec<Element<Message>> = Vec::new();
 
@@ -82,6 +87,32 @@ pub fn view(app: &App) -> Element<'_, Message> {
         rows.push(progress_bar.into());
     }
 
+    // タイプ・アヘッドモード中は青いバーを表示
+    if app.typeahead_open {
+        let label = if app.typeahead_buf.is_empty() {
+            "検索: ".to_string()
+        } else {
+            format!("検索: {}", app.typeahead_buf)
+        };
+        let ta_bar = container(
+            text(label)
+                .size(12)
+                .color(Color::from_rgb(0.5, 0.8, 1.0)),
+        )
+        .width(Length::Fill)
+        .padding([3, 8])
+        .style(|_theme| container::Style {
+            background: Some(Background::Color(Color::from_rgb(0.05, 0.12, 0.20))),
+            border: iced::Border {
+                color: Color::from_rgb(0.2, 0.4, 0.6),
+                width: 1.0,
+                radius: 0.0.into(),
+            },
+            ..Default::default()
+        });
+        rows.push(ta_bar.into());
+    }
+
     // エラーがあれば赤いバーを最上段に表示
     if let Some(err) = &app.last_error {
         let err_bar = container(
@@ -103,14 +134,22 @@ pub fn view(app: &App) -> Element<'_, Message> {
         rows.push(err_bar.into());
     }
 
+    let bar_style = |_theme: &_| container::Style {
+        background: Some(Background::Color(Color::from_rgb(0.08, 0.08, 0.12))),
+        ..Default::default()
+    };
     rows.push(
-        container(text(info).size(12).color(Color::from_rgb(0.65, 0.65, 0.65)))
+        container(text(line1).size(12).color(Color::from_rgb(0.75, 0.75, 0.80)))
             .width(Length::Fill)
             .padding([4, 8])
-            .style(|_theme| container::Style {
-                background: Some(Background::Color(Color::from_rgb(0.08, 0.08, 0.12))),
-                ..Default::default()
-            })
+            .style(bar_style)
+            .into(),
+    );
+    rows.push(
+        container(text(hint).size(11).color(Color::from_rgb(0.45, 0.45, 0.50)))
+            .width(Length::Fill)
+            .padding([2, 8])
+            .style(bar_style)
             .into(),
     );
 
